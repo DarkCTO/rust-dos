@@ -26,9 +26,52 @@ pub struct Registers {
     dac_write_index: u8,
     dac_read_index: u8,
     dac_reading: bool,
+    s3: Option<S3Registers>,
+}
+
+/// An S3's own registers, which its BIOS sets through the ports too: the
+/// CRTC's from 31h up as reads of 3D5h give them, the sequencer's from
+/// 09h up as they are held.
+#[derive(Clone, PartialEq)]
+struct S3Registers {
+    crtc: [u8; 0x80],
+    seq: [u8; 0x20],
+}
+
+/// The S3's CRTC registers a BIOS service may change, without the ones
+/// that unlock the others (38h, 39h), the read-only IDs and straps, and
+/// the cursor's colour stacks, whose writes move them on.
+fn s3_crtc_written(index: usize) -> bool {
+    !matches!(index, 0x2D..=0x30 | 0x36..=0x39 | 0x42 | 0x4A | 0x4B) && (0x31..0x80).contains(&index)
+}
+
+/// The S3's sequencer registers a BIOS service may change, without the
+/// one that unlocks the others (08h) and SR17's signature.
+fn s3_seq_written(index: usize) -> bool {
+    (0x09..0x20).contains(&index) && index != 0x17
 }
 
 impl Registers {
+    /// The VGA's registers and, on an S3, the chip's own.
+    pub fn of_bus(bus: &crate::bus::Bus) -> Self {
+        let vga = &bus.vga;
+        let mut r = Self::of(vga);
+        if vga.adapter.is_s3() {
+            let mut crtc = [0; 0x80];
+            for (i, value) in crtc.iter_mut().enumerate().skip(0x19) {
+                *value = vga.s3.peek_crtc(i as u8, vga, bus.vbe.bank, bus.vbe.start_high);
+            }
+            crtc[0x38] = vga.s3.crtc(0x38);
+            crtc[0x39] = vga.s3.crtc(0x39);
+            let mut seq = [0; 0x20];
+            for (i, value) in seq.iter_mut().enumerate().skip(0x08) {
+                *value = vga.s3.seq(i as u8);
+            }
+            r.s3 = Some(S3Registers { crtc, seq });
+        }
+        r
+    }
+
     pub fn of(vga: &VgaCard) -> Self {
         Registers {
             misc: vga.misc_output_reg,
@@ -45,20 +88,23 @@ impl Registers {
             dac_write_index: vga.dac_write_index,
             dac_read_index: vga.dac_read_index,
             dac_reading: vga.dac_state == 3,
+            s3: None,
         }
     }
 }
 
 impl Registers {
-    /// Registers that differ from `after` in every value, for writing all
-    /// of `after`'s: a DOS box's registers Windows keeps aren't the card's.
-    pub fn unknown(after: &Registers) -> Registers {
+    /// Have every VGA register written as `after` holds it, whatever it
+    /// held: a DOS box's registers Windows keeps aren't the card's. An S3's
+    /// own registers stay as they were, for those the service changed.
+    pub fn forget_vga(&mut self, after: &Registers) {
         let mut r = after.clone();
         r.misc = !r.misc;
         r.sequencer.iter_mut().chain(&mut r.graphics).chain(&mut r.crtc).chain(&mut r.attributes).for_each(|v| *v = !*v);
         r.dac_mask = !r.dac_mask;
         r.palette.iter_mut().for_each(|v| *v = !*v & 0x3F);
-        r
+        r.s3 = self.s3.take();
+        *self = r;
     }
 
     /// Have the attribute controller's palette and the DAC's written
@@ -197,6 +243,9 @@ pub fn writes(before: &Registers, after: &Registers) -> Vec<PortAccess> {
     } else {
         indexed(&mut out, crtc_port, &before.crtc, &after.crtc, after.crtc_index);
     }
+    if let (Some(old), Some(new)) = (&before.s3, &after.s3) {
+        s3_writes(&mut out, crtc_port, old, new, after);
+    }
     indexed(&mut out, 0x3CE, &before.graphics, &after.graphics, after.graphics_index);
     if before.attributes != after.attributes {
         out.push(In(status_port));
@@ -230,6 +279,34 @@ pub fn writes(before: &Registers, after: &Registers) -> Vec<PortAccess> {
         out.push(if after.dac_reading { Out(0x3C7, after.dac_read_index) } else { Out(0x3C8, after.dac_write_index) });
     }
     out
+}
+
+/// The S3's own registers that changed, as its BIOS writes them: unlocked
+/// first (CR38 48h and CR39 A5h for the CRTC's, SR08 06h for the
+/// sequencer's), locked again as `after` has them, then the index it
+/// leaves. A mode set's enhanced mapping and pixel format reach the card
+/// this way under Windows' VDD, which only passes on the writes it traps.
+fn s3_writes(out: &mut Vec<PortAccess>, crtc_port: u16, before: &S3Registers, after: &S3Registers, vga: &Registers) {
+    use PortAccess::Out;
+    let crtc: Vec<usize> = (0..0x80).filter(|&i| s3_crtc_written(i) && before.crtc[i] != after.crtc[i]).collect();
+    let locks_changed = before.crtc[0x38..=0x39] != after.crtc[0x38..=0x39];
+    if !crtc.is_empty() || locks_changed {
+        out.extend([Out(crtc_port, 0x38), Out(crtc_port + 1, 0x48), Out(crtc_port, 0x39), Out(crtc_port + 1, 0xA5)]);
+        for i in crtc {
+            out.extend([Out(crtc_port, i as u8), Out(crtc_port + 1, after.crtc[i])]);
+        }
+        out.extend([Out(crtc_port, 0x38), Out(crtc_port + 1, after.crtc[0x38])]);
+        out.extend([Out(crtc_port, 0x39), Out(crtc_port + 1, after.crtc[0x39])]);
+        out.push(Out(crtc_port, vga.crtc_index));
+    }
+    let seq: Vec<usize> = (0..0x20).filter(|&i| s3_seq_written(i) && before.seq[i] != after.seq[i]).collect();
+    if !seq.is_empty() || before.seq[0x08] != after.seq[0x08] {
+        out.extend([Out(0x3C4, 0x08), Out(0x3C5, 0x06)]);
+        for i in seq {
+            out.extend([Out(0x3C4, i as u8), Out(0x3C5, after.seq[i])]);
+        }
+        out.extend([Out(0x3C4, 0x08), Out(0x3C5, after.seq[0x08]), Out(0x3C4, vga.sequencer_index)]);
+    }
 }
 
 /// The changed registers of an index/data pair at `port` and `port + 1`,
@@ -307,5 +384,64 @@ mod tests {
                 Out(0x3C8, 0x10),
             ]
         );
+    }
+
+    /// An S3 left in Windows' 640x480 at 256 colours: enhanced mapping
+    /// (CR31 bit 3), enhanced 256-colour mode (CR3A bit 4), the frame
+    /// buffer on (CR58 bit 4), the registers locked.
+    fn s3_registers() -> Registers {
+        let mut r = registers();
+        let mut crtc = [0; 0x80];
+        crtc[0x31] = 0x08;
+        crtc[0x3A] = 0x15;
+        crtc[0x58] = 0x13;
+        crtc[0x39] = 0xA0;
+        r.s3 = Some(S3Registers { crtc, seq: [0; 0x20] });
+        r
+    }
+
+    #[test]
+    fn s3_registers_a_mode_set_changed_are_unlocked_written_and_locked() {
+        // Without them, Windows' VDD passes on a DOS mode set's VGA
+        // registers only, and the card stays in its enhanced mode.
+        let before = s3_registers();
+        let mut after = before.clone();
+        let s3 = after.s3.as_mut().unwrap();
+        s3.crtc[0x31] = 0x05;
+        s3.crtc[0x3A] = 0x05;
+        s3.crtc[0x58] = 0x03;
+        s3.crtc[0x38] = 0x48;
+        s3.crtc[0x39] = 0xA5;
+        s3.seq[0x08] = 0x06;
+        s3.seq[0x15] = 0x03;
+        after.crtc_index = 0x0E;
+        after.sequencer_index = 0x01;
+        assert_eq!(
+            writes(&before, &after),
+            [
+                Out(0x3D4, 0x38), Out(0x3D5, 0x48), Out(0x3D4, 0x39), Out(0x3D5, 0xA5),
+                Out(0x3D4, 0x31), Out(0x3D5, 0x05), Out(0x3D4, 0x3A), Out(0x3D5, 0x05), Out(0x3D4, 0x58), Out(0x3D5, 0x03),
+                Out(0x3D4, 0x38), Out(0x3D5, 0x48), Out(0x3D4, 0x39), Out(0x3D5, 0xA5), Out(0x3D4, 0x0E),
+                Out(0x3C4, 0x08), Out(0x3C5, 0x06), Out(0x3C4, 0x15), Out(0x3C5, 0x03),
+                Out(0x3C4, 0x08), Out(0x3C5, 0x06), Out(0x3C4, 0x01),
+            ]
+        );
+    }
+
+    #[test]
+    fn s3_registers_that_did_not_change_are_not_written() {
+        assert!(writes(&s3_registers(), &s3_registers()).is_empty());
+    }
+
+    #[test]
+    fn a_dos_box_mode_set_writes_all_vga_registers_and_the_changed_s3_ones() {
+        let mut before = s3_registers();
+        let mut after = before.clone();
+        after.s3.as_mut().unwrap().crtc[0x31] = 0x05;
+        before.forget_vga(&after);
+        let out = writes(&before, &after);
+        assert!(out.windows(2).any(|w| w == [Out(0x3D4, 0x31), Out(0x3D5, 0x05)]));
+        assert!(!out.windows(2).any(|w| w[0] == Out(0x3D4, 0x3A)));
+        assert!(out.windows(2).any(|w| w == [Out(0x3D4, 0x13), Out(0x3D5, after.crtc[0x13])]));
     }
 }

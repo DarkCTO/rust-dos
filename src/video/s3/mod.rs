@@ -98,6 +98,11 @@ impl S3 {
         self.crtc.get(index as usize).copied().unwrap_or(0)
     }
 
+    /// A sequencer register from 08h up as it is held, locked or not.
+    pub fn seq(&self, index: u8) -> u8 {
+        self.seq.get(index as usize).copied().unwrap_or(0)
+    }
+
     /// Read a CRTC register from 19h up. `bank` is the window's bank and
     /// `start_high` bits 16-20 of the display start.
     pub fn read_crtc(&mut self, index: u8, vga: &VgaCard, bank: u32, start_high: u8) -> u8 {
