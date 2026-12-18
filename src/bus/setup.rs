@@ -107,6 +107,7 @@ impl Bus {
             dta_segment: 0x1000,
             dta_offset: 0x0000,
             sda_written: None,
+            vm_directories: Default::default(),
             vga: crate::video::vga::VgaCard::new(),
             vbe: crate::video::vbe::Vbe::new(),
             s3_engine: crate::video::s3::engine::Engine::new(),
