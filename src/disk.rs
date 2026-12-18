@@ -138,10 +138,17 @@ pub fn archive_hard_disk(path: &Path) -> Option<String> {
 /// The disk or CD image an archive holds, of its files (paths from its
 /// root), to mount instead of the files: its one CUE sheet, else its one
 /// CloneCD descriptor (whose `.img` would count as a second image), else
-/// its one image. None if there are programs beside it.
+/// its one image. None if there are programs beside it, or a game
+/// package's configuration at its root (`dosbox.conf`, `rust-dos.conf`):
+/// that mounts the images the package holds itself, as eXo's packages of
+/// a hard disk image and a CD's mount both, and the archive is its C:.
 fn archive_image(files: &[String]) -> Option<String> {
     let extension = |f: &str| f.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
     if files.iter().any(|f| matches!(extension(f).as_str(), "exe" | "com" | "bat")) {
+        return None;
+    }
+    let package = |f: &String| f.eq_ignore_ascii_case("dosbox.conf") || f.eq_ignore_ascii_case("rust-dos.conf");
+    if files.iter().any(package) {
         return None;
     }
     let one = |wanted: &dyn Fn(&str) -> bool| -> Option<String> {
