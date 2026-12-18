@@ -824,6 +824,25 @@ pub fn split(path: &Path) -> Option<(PathBuf, String)> {
     }
 }
 
+/// The path into the archive at `archive` (`split`) of its file `rel`, a
+/// DOS path from its root (backslashes, names in any case), with the
+/// archive's spelling of the names. None if the archive has no such file.
+pub fn member_path(archive: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = rel.trim().trim_matches('"').replace('\\', "/");
+    let rel = rel.trim_start_matches('/');
+    if rel.is_empty() {
+        return None;
+    }
+    let files = open(archive).ok()?.files();
+    let found = files.iter().find(|f| *f == rel).or_else(|| files.iter().find(|f| f.eq_ignore_ascii_case(rel)))?;
+    Some(archive.join(found))
+}
+
+/// Whether `path` is a file in an archive (`split`).
+pub fn is_member(path: &Path) -> bool {
+    split(path).is_some_and(|(archive, inner)| open(&archive).is_ok_and(|stack| stack.files().contains(&inner)))
+}
+
 /// The contents of a file in an archive, by its path into the archive
 /// (`split`). None if the path isn't into one.
 pub fn read_member(path: &Path) -> Option<Result<Vec<u8>, String>> {

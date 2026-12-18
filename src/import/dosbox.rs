@@ -1169,7 +1169,15 @@ fn image_path(
     if let (Some(drive), Some(rest)) = (token.get(..2).and_then(parse_drive_letter), token.get(2..))
         && let Some((_, root)) = roots.iter().rev().find(|(d, _)| *d == drive)
     {
-        return host_path(root, rest.trim_start_matches(['\\', '/']));
+        let rest = rest.trim_start_matches(['\\', '/']);
+        // C: a package's archive: the file in it.
+        if crate::archive::is_archive_name(root)
+            && crate::hostfs::is_file(root)
+            && let Some(member) = crate::archive::member_path(root, rest)
+        {
+            return member;
+        }
+        return host_path(root, rest);
     }
     resolve(bases, token, notes)
 }
@@ -1691,6 +1699,30 @@ mod tests {
         assert_eq!(imported.drives[2].opts.kind, DriveKind::CdRom);
         assert!(imported.settings.iter().any(|(_, k, v)| *k == "keyboard_layout" && v == "fr"));
         assert!(imported.autoexec.is_empty());
+    }
+
+    /// A package's own DOSBox configuration (eXo's, made into a zip with
+    /// it at the root, as DOSBox Pure loads one) mounts its CD image by
+    /// the DOS path on C:, the archive, with no MOUNT C of its own.
+    #[test]
+    fn images_named_by_their_dos_path_are_found_in_the_package_s_archive() {
+        let dir = scratch("dospath_archive");
+        let zipped = dir.join("Game (1996).zip");
+        let conf = "[autoexec]\r\nimgmount d \"C:\\cd\\nine.cue\" -t cdrom \r\nc: \r\n";
+        let files = [
+            ("DOSBOX.CONF", conf.as_bytes(), false),
+            ("CD/NINE.CUE", b"FILE \"NINE.BIN\" BINARY\n".as_slice(), false),
+            ("CD/NINE.BIN", b"".as_slice(), false),
+        ];
+        fs::write(&zipped, crate::archive::zip::tests::zip(&files)).unwrap();
+        assert_eq!(crate::archive::member_path(&zipped, "cd\\nine.cue"), Some(zipped.join("CD/NINE.CUE")));
+        assert!(crate::archive::is_member(&zipped.join("CD/NINE.CUE")));
+        let imported = import_in(&[conf], std::slice::from_ref(&dir), "x", None, Some(&zipped));
+        let d = imported.drives.iter().find(|d| d.drive == 3).expect("drive D");
+        // The archive's spelling of the names.
+        assert_eq!(d.path, zipped.join("CD/NINE.CUE"));
+        assert_eq!(d.opts.kind, DriveKind::CdRom);
+        assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
     }
 
     /// A configuration names a file by the alias DOSBox gives it, which
