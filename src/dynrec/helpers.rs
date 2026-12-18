@@ -191,6 +191,10 @@ pub struct JitCtx {
     /// execution loop to mark the picture changed.
     pub vga_ok: u8,
     pub vga_wrote: u8,
+    /// Whether the upper memory between the ROMs is RAM
+    /// (`Bus::upper_is_ram`), which the device thunks then read and write
+    /// themselves: not for a booted system, where it is empty.
+    pub upper_ram: u8,
     pub vga_planes: [*mut u8; 4],
     pub vga_sink: Box<[u8]>,
     /// A display card's memory where the code reads and writes it by
@@ -586,6 +590,7 @@ pub fn vga_state(cpu: &mut Cpu, ctx: &mut JitCtx) {
 
 pub const CTX_FALLBACK: i32 = offset_of!(JitCtx, fallback) as i32;
 pub const CTX_VGA_OK: i32 = offset_of!(JitCtx, vga_ok) as i32;
+pub const CTX_UPPER_RAM: i32 = offset_of!(JitCtx, upper_ram) as i32;
 pub const CTX_FAR_BLOCK: i32 = offset_of!(JitCtx, far_block) as i32;
 pub const CTX_FAR_BASE: i32 = offset_of!(JitCtx, far_base) as i32;
 pub const CTX_SCRATCH: i32 = offset_of!(JitCtx, scratch) as i32;
@@ -758,6 +763,7 @@ impl JitCtx {
             calls: super::Calls { fallback: vec![0; iced_x86::Mnemonic::values().len()], ..super::Calls::default() },
             vga_ok: 0,
             vga_wrote: 0,
+            upper_ram: 0,
             vga_planes: [std::ptr::null_mut(); 4],
             // The window and a dword past its end.
             vga_sink: vec![0; 0x10004].into_boxed_slice(),

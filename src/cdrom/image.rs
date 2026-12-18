@@ -187,6 +187,10 @@ pub struct CdImage {
     /// A cell, as the drive's setting can change while the image is in
     /// it (`DiskController::set_cd_pregap`).
     pregap_unreadable: Cell<bool>,
+    /// The image was made with wrong EDC (`check_edc`): the EDC its
+    /// sectors keep says nothing of whether a drive reads them, so none
+    /// fails for it.
+    edc_wrong: bool,
 }
 
 /// The last `count` sectors of the first track's two-second pregap, up to
@@ -280,13 +284,13 @@ fn unreadable(lba: u32, kind: Unreadable) -> io::Error {
 /// pregap before INDEX 01 is left out, as some dumps keep a data track's
 /// pregap without its sync, and so are the sectors of a gap that the
 /// image doesn't store, which read as zeros.
-fn check_readable(track: &Track, lba: u32, raw: &[u8; RAW_SECTOR]) -> io::Result<()> {
+fn check_readable(track: &Track, lba: u32, raw: &[u8; RAW_SECTOR], edc: bool) -> io::Result<()> {
     let proper = lba >= track.start && track.span(lba).is_some();
     let kind = if proper && super::zero_filled(raw) {
         Unreadable::ZeroFilled
     } else if proper && raw[..12] != SYNC {
         Unreadable::NoSync
-    } else if super::edc_fails(raw) {
+    } else if edc && super::edc_fails(raw) {
         Unreadable::EdcFails
     } else {
         return Ok(());
@@ -300,6 +304,10 @@ impl CdImage {
     /// .bin, .img), whose sector format is found from where the ISO 9660 or
     /// High Sierra volume descriptor is.
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_any(path).map(Self::check_edc)
+    }
+
+    fn open_any(path: &Path) -> Result<Self, String> {
         if is_b6t(path) {
             Self::open_b6t(path)
         } else if is_mds(path) {
@@ -921,7 +929,36 @@ impl CdImage {
             lead: None,
             lead_file: None,
             pregap_unreadable: Cell::new(false),
+            edc_wrong: false,
         }
+    }
+
+    /// Stop taking a failing EDC for a sector a drive can't read if the
+    /// image's first volume descriptor (sector 16 of the data track) has
+    /// one. No drive could mount a disc whose volume descriptor it can't
+    /// read, so no copy protection masters that sector so; an image whose
+    /// EDC fails there was made by a tool that wrote wrong EDC (and often
+    /// wrong headers) into every sector, as some images converted from
+    /// .iso files are, and its sectors read as the data they keep.
+    fn check_edc(mut self) -> Self {
+        let Some(track) = self.data_track() else {
+            return self;
+        };
+        if !matches!(track.mode, TrackMode::Mode1_2352 | TrackMode::Mode2_2352) {
+            return self;
+        }
+        let lba = track.start + 16;
+        let mut raw = [0u8; RAW_SECTOR];
+        if self.read_stored(track, lba, 0, &mut raw).is_ok() && super::edc_fails(&raw) {
+            self.edc_wrong = true;
+            self.notes.push(format!(
+                "{}: the EDC of its volume descriptor (sector {lba}) doesn't match its data, which \
+                 a disc a drive mounts can't have: the image was made with wrong EDC, so no sector \
+                 of it fails for its EDC",
+                crate::mount::display_host_path(&self.path)
+            ));
+        }
+        self
     }
 
     /// Say that the disc's first pregap can't be read: the sectors of it
@@ -934,6 +971,10 @@ impl CdImage {
     /// (a bare image of one data track, or a CHD file); `name` names it in
     /// messages.
     pub fn from_memory(name: &str, data: MemoryImage) -> Result<Self, String> {
+        Self::memory(name, data).map(Self::check_edc)
+    }
+
+    fn memory(name: &str, data: MemoryImage) -> Result<Self, String> {
         #[cfg(feature = "chd")]
         if is_chd_memory(&data) {
             return Self::chd(Path::new(name), Box::new(MemoryReader { data, pos: 0 }));
@@ -1143,7 +1184,7 @@ impl CdImage {
         if let TrackMode::Mode1_2352 | TrackMode::Mode2_2352 = track.mode {
             let mut raw = [0u8; RAW_SECTOR];
             self.read_stored(track, lba, 0, &mut raw)?;
-            check_readable(track, lba, &raw)?;
+            check_readable(track, lba, &raw, !self.edc_wrong)?;
             let at = track.mode.data_offset() as usize;
             buf.copy_from_slice(&raw[at..at + DATA_SECTOR]);
             return Ok(());
@@ -1192,7 +1233,7 @@ impl CdImage {
             }
             TrackMode::Mode1_2352 | TrackMode::Mode2_2352 => {
                 self.read_stored(track, lba, 0, buf)?;
-                check_readable(track, lba, buf)
+                check_readable(track, lba, buf, !self.edc_wrong)
             }
             TrackMode::Mode1_2048 | TrackMode::Mode2_2336 => {
                 with_header(track.mode, lba, buf, |data| self.read_stored(track, lba, 0, data))
@@ -1235,7 +1276,7 @@ impl CdImage {
                 if buf[..12] != SYNC {
                     return Err(unreadable(lba, Unreadable::NoSync));
                 }
-                if super::edc_fails(buf) {
+                if !self.edc_wrong && super::edc_fails(buf) {
                     return Err(unreadable(lba, Unreadable::EdcFails));
                 }
                 Ok(())
@@ -2855,6 +2896,36 @@ mod tests {
     fn unreadable(error: &io::Error) -> Option<(u32, Unreadable)> {
         let sector = error.get_ref()?.downcast_ref::<UnreadableSector>()?;
         Some((sector.lba, sector.kind))
+    }
+
+    #[test]
+    fn an_image_made_with_wrong_edc_reads_every_sector() {
+        let dir = scratch("wrong_edc");
+        // As a tool that wrote wrong EDC into every sector made it: the
+        // volume descriptor's too, which no drive could then read.
+        let mut data: Vec<u8> = (0..20)
+            .flat_map(|lba| crate::cdrom::mode1_sector(lba, lba as u8))
+            .collect();
+        for sector in data.chunks_mut(RAW_SECTOR) {
+            sector[2064] ^= 0x5A;
+        }
+        fs::write(dir.join("disc.bin"), data).unwrap();
+        fs::write(
+            dir.join("disc.cue"),
+            "FILE \"disc.bin\" BINARY\n TRACK 01 MODE1/2352\n  INDEX 01 00:00:00\n",
+        )
+        .unwrap();
+        let image = CdImage::open(&dir.join("disc.cue")).unwrap();
+
+        let mut data = [0u8; DATA_SECTOR];
+        let mut raw = [0u8; RAW_SECTOR];
+        for lba in [5, 16, 19] {
+            image.read_data(lba, &mut data).unwrap();
+            assert!(data.iter().all(|&b| b == lba as u8));
+            image.read_raw(lba, &mut raw).unwrap();
+            assert_eq!(raw[16], lba as u8);
+        }
+        assert!(image.notes().iter().any(|n| n.contains("made with wrong EDC")), "{:?}", image.notes());
     }
 
     #[test]

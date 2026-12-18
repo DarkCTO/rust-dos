@@ -9414,3 +9414,37 @@ fn upper_memory_between_the_roms_is_ram_to_translated_code() {
         assert!(calls <= 1100, "{calls} calls");
     }
 }
+
+#[test]
+fn the_upper_memory_is_empty_to_the_translated_code_of_a_booted_system() {
+    // A booted DOS's EMM386 looks for its page frame where the upper
+    // memory reads as nothing (FFh) and keeps nothing written; the
+    // built-in DOS's is RAM. The recompiler's device thunk took it for
+    // RAM either way.
+    const AT: u32 = 0xD0000;
+    for booted in [false, true] {
+        let (mut a, mut b) = twins(|rig| {
+            if booted {
+                rig.cpu.bus.boot = Some(Default::default());
+            }
+            let code = asm32(CODE, |a| {
+                a.xor(ebx, ebx)?;
+                a.mov(ecx, 1000u32)?;
+                a.jmp(CODE as u64 + 0x100)
+            });
+            rig.load(CODE, &code);
+            let lp = asm32(CODE + 0x100, |a| {
+                a.mov(dword_ptr(AT as u64), ecx)?;
+                a.add(ebx, dword_ptr(AT as u64))?;
+                a.dec(ecx)?;
+                a.jnz(CODE as u64 + 0x100)?;
+                a.hlt()
+            });
+            rig.load(CODE + 0x100, &lp);
+        });
+        run_both(&mut a, &mut b);
+        let (sum, left) = if booted { (1000u32.wrapping_neg(), 0xFFFF_FFFF) } else { (500_500, 1) };
+        assert_eq!(b.cpu.ebx(), sum, "booted: {booted}");
+        assert_eq!(b.cpu.bus.read_32(AT as usize), left, "booted: {booted}");
+    }
+}

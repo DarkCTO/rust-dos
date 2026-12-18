@@ -182,19 +182,19 @@ fn video_bios(cpu: &mut Cpu, ah: u8, al: u8, service: impl FnOnce(&mut Cpu)) {
     if display.is_some() {
         int10::assume_machine_display(cpu);
     }
-    let before = echo.then(|| crate::video::echo::Registers::of(&cpu.bus.vga));
+    let before = echo.then(|| crate::video::echo::Registers::of_bus(&cpu.bus));
     let queued = cpu.bus.port_accesses.len();
     service(cpu);
     if let Some(mut before) = before {
         // The registers first, then what the service left (a mode set's
         // clearing of the memory the new mode maps).
-        let after = crate::video::echo::Registers::of(&cpu.bus.vga);
+        let after = crate::video::echo::Registers::of_bus(&cpu.bus);
         if display.is_some() {
             // Registers the machine's BIOS data area doesn't tell, all of
             // them after a mode set or a state restored, the palette's
             // after a palette service.
             match (ah, al) {
-                (0x00, _) | (0x1C, 0x02) => before = crate::video::echo::Registers::unknown(&after),
+                (0x00, _) | (0x1C, 0x02) => before.forget_vga(&after),
                 (0x10, _) => before.forget_palette(&after),
                 _ => {}
             }

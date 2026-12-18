@@ -920,6 +920,18 @@ fn an_archive_of_a_clonecd_image_mounts_its_descriptor() {
 }
 
 #[test]
+fn a_game_package_with_its_configuration_isnt_taken_for_its_disc() {
+    let names = |files: &[&str]| files.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+    // A hard disk image to boot and a CD, which the configuration mounts.
+    let package = names(&["DOSBOX.CONF", "CD/GAME.CUE", "CD/GAME.BIN", "i150_304.img"]);
+    assert_eq!(archive_image(&package), None);
+    assert_eq!(archive_image(&names(&["rust-dos.conf", "game.cue", "game.bin"])), None);
+    // Not one deeper in it, nor a disc's own .conf.
+    assert_eq!(archive_image(&names(&["CD/DOSBOX.CONF", "CD/GAME.CUE", "CD/GAME.BIN"])).as_deref(), Some("CD/GAME.CUE"));
+    assert_eq!(archive_image(&names(&["game.conf", "game.cue", "game.bin"])).as_deref(), Some("game.cue"));
+}
+
+#[test]
 fn an_archive_of_a_disk_image_mounts_the_image() {
     let base = scratch("archive_image");
     fs::create_dir_all(base.join("c")).unwrap();

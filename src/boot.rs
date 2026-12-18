@@ -236,7 +236,11 @@ fn reset_machine(cpu: &mut Cpu) {
     let bus = &mut cpu.bus;
     let len = bus.ram().len();
     bus.fill_ram(0..crate::video::ADDR_VGA_GRAPHICS, 0);
-    bus.fill_ram(0xC8000..0xF0000, 0);
+    // The upper memory between the ROMs reads FFh, as where a PC has
+    // nothing: a booted DOS's EMM386 puts its page frame and upper memory
+    // blocks only where it finds that, and finds no room in zeros ("Unable
+    // to set page frame base address--EMS unavailable").
+    bus.fill_ram(crate::bus::UPPER_RAM, 0xFF);
     bus.fill_ram(0x10_0000..len, 0);
     bus.freezes.clear();
 
@@ -367,4 +371,28 @@ fn start(cpu: &mut Cpu, unit: u8, sector: &[u8; SECTOR_SIZE]) {
     cpu.set_eip(BOOT_SECTOR as u32);
     cpu.set_cpu_flags(CpuFlags::from_bits_truncate(0x0202));
     cpu.state = CpuState::Running;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::UPPER_RAM;
+
+    /// The built-in DOS has RAM between the ROMs; a booted system finds
+    /// nothing there, as its EMM386 needs to place its page frame.
+    #[test]
+    fn a_booted_system_finds_the_upper_memory_empty() {
+        let mut bus = Bus::new(std::path::PathBuf::from("."));
+        let at = UPPER_RAM.start + 0x8000;
+        bus.write_8(at, 0x12);
+        assert_eq!(bus.read_8(at), 0x12, "the built-in DOS's RAM");
+        bus.boot = Some(BootState::default());
+        assert_eq!(bus.read_8(at), 0xFF, "the open bus");
+        bus.write_8(at, 0x34);
+        assert_eq!(bus.read_8(at), 0xFF, "a write goes nowhere");
+        assert_eq!(bus.read_16(at), 0xFFFF);
+        assert!(!bus.is_plain_ram(at, 1));
+        bus.boot = None;
+        assert!(bus.is_plain_ram(at, 1));
+    }
 }

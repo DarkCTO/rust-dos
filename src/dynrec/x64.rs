@@ -828,10 +828,11 @@ fn dev_thunk(ops: &mut Asm, tlb: Option<(i32, i32)>, memref: DynamicLabel) {
             ; or eax, DWORD [rbx + rdx + TLB + entry + layout::TLB_PHYS as i32]
         );
     }
-    // The upper memory between the ROMs is RAM (`bus::UPPER_RAM`): its
-    // handle is the address, which the inline checks only don't take
-    // because they stop at A0000h. Its ends are on page boundaries, so the
-    // operand, within one page, is all in it or all out.
+    // The upper memory between the ROMs is RAM (`bus::UPPER_RAM`) unless
+    // a system was booted (`JitCtx::upper_ram`): its handle is then the
+    // address, which the inline checks only don't take because they stop
+    // at A0000h. Its ends are on page boundaries, so the operand, within
+    // one page, is all in it or all out.
     const _: () = assert!(UPPER_RAM.start & 0xFFF == 0 && UPPER_RAM.end & 0xFFF == 0);
     dynasm!(ops
         ; .arch x64
@@ -839,7 +840,10 @@ fn dev_thunk(ops: &mut Asm, tlb: Option<(i32, i32)>, memref: DynamicLabel) {
         ; mov eax, eax
         ; lea ecx, [eax - UPPER_RAM.start as i32]
         ; cmp ecx, (UPPER_RAM.end - UPPER_RAM.start) as i32
-        ; jb >ram
+        ; jae >dev
+        ; cmp BYTE [r12 + CTX_UPPER_RAM], 0
+        ; jne >ram
+        ; dev:
         ; bts rax, 32
         ; ram:
         ; ret
