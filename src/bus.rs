@@ -59,7 +59,10 @@ pub const GEN_SHIFT: usize = 6;
 /// with EMM386, which holds the upper memory blocks (`mcb::UMB_START`)
 /// and the EMS page frame (`ems::FRAME_SEGMENT`, which holds copies of the
 /// pages mapped there). DOS extenders keep their ring 0 stacks and task
-/// state segments in it, which every switch to ring 0 touches.
+/// state segments in it, which every switch to ring 0 touches. A booted
+/// system (`Bus::boot`) finds it empty, as on a PC without a memory
+/// manager: reads find the open bus and writes go nowhere, so that its own
+/// EMM386 finds room there for its page frame and upper memory blocks.
 pub const UPPER_RAM: std::ops::Range<usize> = 0xC8000..0xF0000;
 /// B0000h-BFFFFh, where the text modes' memory is: an EGA or VGA answers
 /// in the part GR06 maps (`VgaCard::decoded_text_window`).
@@ -1193,7 +1196,7 @@ impl Bus {
     pub fn is_plain_ram(&self, addr: usize, len: usize) -> bool {
         addr + len <= ADDR_VGA_GRAPHICS
             || (addr >= 0x10_0000 && addr + len <= self.ram.len())
-            || (addr >= UPPER_RAM.start && addr + len <= UPPER_RAM.end.min(self.ram.len()))
+            || (addr >= UPPER_RAM.start && addr + len <= UPPER_RAM.end.min(self.ram.len()) && self.boot.is_none())
     }
 
     /// Read `S` bytes (1, 2 or 4) of plain RAM at `addr`, which
@@ -1312,6 +1315,9 @@ impl Bus {
             if self.vga.maps_128k() && !self.vbe_window() {
                 return (self.vga.read_graphics(addr - ADDR_VGA_GRAPHICS), vga);
             }
+            return (0xFF, None);
+        }
+        if self.boot.is_some() && UPPER_RAM.contains(&addr) {
             return (0xFF, None);
         }
         if addr < self.ram.len() {
@@ -1542,6 +1548,9 @@ impl Bus {
         // Writes past the end of RAM go nowhere.
         if Self::is_rom(addr) {
             self.note_rom_write(addr);
+            return false;
+        }
+        if self.boot.is_some() && UPPER_RAM.contains(&addr) {
             return false;
         }
         if addr < self.ram.len() {
