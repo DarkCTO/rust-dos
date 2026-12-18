@@ -534,6 +534,9 @@ pub fn store_process_state(cpu: &mut Cpu) {
     let state = ProcessState::of(cpu);
     state.write(&mut cpu.bus);
     cpu.bus.sda_written = Some(state);
+    if cpu.bus.guest_paging.is_some() && cpu.guest_v86() {
+        VmDirectories::left(&mut cpu.bus);
+    }
 }
 
 /// Take the state of DOS the SDA holds as the one to work on, as DOS keeps
@@ -583,7 +586,105 @@ pub fn load_process_state(cpu: &mut Cpu) {
     cpu.last_child_exit = state.returned;
     cpu.last_dos_error = state.error;
     if paged {
-        load_current_directories(&mut cpu.bus);
+        if cpu.guest_v86() && VmDirectories::is_new(&mut cpu.bus) {
+            give_current_directories(&mut cpu.bus);
+        } else {
+            load_current_directories(&mut cpu.bus);
+        }
+    }
+}
+
+/// The current directory structures of each virtual machine of a system
+/// that runs DOS in V86 machines of its own, as Windows' 386 enhanced mode
+/// does, kept to tell a machine that is new to DOS.
+///
+/// A new machine starts with the directories DOS has as the system makes
+/// it, those of the machine that started it, as it does with DOSBox's DOS,
+/// which keeps one set for all machines and which the packs that run DOS
+/// programs from Windows 3.1 are made for. Windows 3.1's DOSMGR copies
+/// the system VM's structures into a machine it makes, but its VMM puts
+/// the copy it made of DOS's instance data as Windows started back over
+/// them the first time the new machine's part of DOS's data is swapped in,
+/// and a DOS program Program Manager starts from its own folder without
+/// a PIF (WINOLDAP hands the machine just the drive: "C:") runs in the
+/// folder Windows started in, as on a PC with MS-DOS.
+///
+/// A machine is told by the page table that maps its first 4 MB, which a
+/// machine Windows makes after another has ended can have again: it is new
+/// as well when its structures aren't those it left DOS with, but those
+/// Windows started with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VmDirectories {
+    /// The structures as the first machine called DOS, those Windows made
+    /// its copy of.
+    startup: Option<Vec<u8>>,
+    /// Each machine's page table and its structures as it left DOS last.
+    machines: Vec<(u32, Vec<u8>)>,
+}
+
+/// The machines `VmDirectories` keeps at most: more than Windows runs.
+const MACHINES: usize = 64;
+
+impl VmDirectories {
+    /// The physical address of the page table that maps the first 4 MB of
+    /// the running machine.
+    fn machine(bus: &Bus) -> Option<u32> {
+        let paging = bus.guest_paging?;
+        Some(bus.read_32((paging.cr3 & !0xFFF) as usize) & !0xFFF)
+    }
+
+    /// The path parts of the current directory structures of the mounted
+    /// drives, or None when a page of them is missing.
+    fn structures(bus: &mut Bus) -> Option<Vec<u8>> {
+        let mut all = Vec::new();
+        let drives: Vec<u8> = (0..LASTDRIVE).filter(|&d| bus.disk.is_mounted(d)).collect();
+        for drive in drives {
+            let mut path = [0u8; 0x43];
+            bus.guest_read_bytes(address(CDS + drive as u16 * CDS_SIZE) as u32, &mut path);
+            all.extend_from_slice(&path);
+        }
+        (!bus.guest_faulted()).then_some(all)
+    }
+
+    /// Whether the running machine is new to DOS: one that hasn't called
+    /// it before while another has, or one whose structures went back to
+    /// those Windows started with since it left DOS.
+    fn is_new(bus: &mut Bus) -> bool {
+        let (Some(machine), Some(now)) = (Self::machine(bus), Self::structures(bus)) else {
+            return false;
+        };
+        let vms = &mut bus.vm_directories;
+        let startup = vms.startup.get_or_insert_with(|| now.clone());
+        match vms.machines.iter().find(|(m, _)| *m == machine) {
+            None => !vms.machines.is_empty(),
+            Some((_, left)) => *left != now && now == *startup,
+        }
+    }
+
+    /// Keep the running machine's structures as it leaves DOS.
+    fn left(bus: &mut Bus) {
+        if bus.guest_faulted() {
+            return;
+        }
+        let (Some(machine), Some(now)) = (Self::machine(bus), Self::structures(bus)) else {
+            return;
+        };
+        let machines = &mut bus.vm_directories.machines;
+        machines.retain(|(m, _)| *m != machine);
+        if machines.len() == MACHINES {
+            machines.remove(0);
+        }
+        machines.push((machine, now));
+    }
+}
+
+/// Write DOS's current directories into the current directory structures
+/// of the running machine, which is new: the directories of the machine
+/// that called DOS last.
+fn give_current_directories(bus: &mut Bus) {
+    let drives: Vec<u8> = (0..LASTDRIVE).filter(|&d| bus.disk.is_mounted(d)).collect();
+    for drive in drives {
+        write_cds(bus, drive);
     }
 }
 
@@ -623,6 +724,70 @@ mod tests {
         crate::interrupts::handle_hle(&mut cpu, 0x21);
         let at = cpu.get_physical_addr(cpu.es(), cpu.bx()) + 0x45;
         cpu.bus.read_16(at)
+    }
+
+    /// The path part of drive C:'s current directory structure.
+    fn cds_c(bus: &mut crate::bus::Bus) -> String {
+        let mut path = [0u8; 0x43];
+        bus.guest_read_bytes(super::address(super::CDS + 2 * super::CDS_SIZE) as u32, &mut path);
+        String::from_utf8_lossy(&path[..path.iter().position(|&b| b == 0).unwrap()]).into_owned()
+    }
+
+    #[test]
+    fn a_new_windows_machine_has_the_directories_of_the_one_that_made_it() {
+        use super::VmDirectories;
+        let mut cpu = Cpu::new(PathBuf::from("."));
+        super::write(&mut cpu.bus);
+        // A page directory at 10000h whose first entry maps the first 4 MB
+        // through machine A's page table (11000h) or machine B's (12000h),
+        // as Windows' VMM switches machines; both map those pages to the
+        // same memory, as Windows does with DOS's data.
+        for table in [0x11000usize, 0x12000] {
+            for page in 0..1024u32 {
+                cpu.bus.write_32(table + page as usize * 4, page << 12 | 0x07);
+            }
+        }
+        let run = |cpu: &mut Cpu, table: u32| cpu.bus.write_32(0x10000, table | 0x07);
+        cpu.bus.guest_paging =
+            Some(crate::cpu::paging::GuestPaging { cr3: 0x10000, user: false, write_protect: false, pse: false });
+        let root = |cpu: &mut Cpu| {
+            // VMM's copy of DOS's instance data as Windows started: C: at its root.
+            let at = super::address(super::CDS + 2 * super::CDS_SIZE) as u32;
+            cpu.bus.guest_write_bytes(at + 3, &[0; 0x40]);
+        };
+
+        // Machine A, the system VM, calls DOS first, with C: at its root
+        // as Windows started, then moves to C:\SRC.
+        run(&mut cpu, 0x11000);
+        assert!(!VmDirectories::is_new(&mut cpu.bus), "the first machine is the one Windows started in");
+        VmDirectories::left(&mut cpu.bus);
+        assert!(cpu.bus.disk.set_current_directory("C:\\SRC"));
+        super::write_cds(&mut cpu.bus, 2);
+        assert!(!VmDirectories::is_new(&mut cpu.bus));
+        VmDirectories::left(&mut cpu.bus);
+
+        // Machine B, made now, has the structures Windows started with.
+        run(&mut cpu, 0x12000);
+        root(&mut cpu);
+        assert!(VmDirectories::is_new(&mut cpu.bus));
+        super::give_current_directories(&mut cpu.bus);
+        assert_eq!(cds_c(&mut cpu.bus), "C:\\SRC", "B starts in A's directory");
+        VmDirectories::left(&mut cpu.bus);
+        assert!(!VmDirectories::is_new(&mut cpu.bus), "B isn't new on its next call");
+
+        // B moves to the root itself: that is its own.
+        assert!(cpu.bus.disk.set_current_directory("C:\\"));
+        super::write_cds(&mut cpu.bus, 2);
+        VmDirectories::left(&mut cpu.bus);
+        assert!(!VmDirectories::is_new(&mut cpu.bus), "a machine at the root by its own CD isn't new");
+
+        // B ends in C:\SRC, and a machine Windows makes later gets B's
+        // page table again, with the structures Windows started with.
+        assert!(cpu.bus.disk.set_current_directory("C:\\SRC"));
+        super::write_cds(&mut cpu.bus, 2);
+        VmDirectories::left(&mut cpu.bus);
+        root(&mut cpu);
+        assert!(VmDirectories::is_new(&mut cpu.bus), "a machine that has a page table again is new");
     }
 
     #[test]

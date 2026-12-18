@@ -353,6 +353,9 @@ pub struct Bus {
     /// DOS call, after the DOS data segment is written afresh (the shell
     /// clears it when it starts a program) and after a state is loaded.
     pub sda_written: Option<crate::dos_data::ProcessState>,
+    /// The current directory structures of the virtual machines of a
+    /// system that runs DOS in its own V86 machines (`dos_data::VmDirectories`).
+    pub vm_directories: crate::dos_data::VmDirectories,
     /// The log file `log_string` writes to, if the emulator opened one.
     pub log_file: Option<crate::log::LogFile>,
 

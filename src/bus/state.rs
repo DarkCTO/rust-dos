@@ -287,6 +287,7 @@ impl Bus {
             dta_segment,
             dta_offset,
             sda_written: _,
+            vm_directories: _,
             search_handles,
             search_serial,
             post_code,
@@ -731,6 +732,7 @@ impl Bus {
             dta_segment,
             dta_offset,
             sda_written: _,
+            vm_directories: _,
             search_handles,
             search_serial,
             post_code,
@@ -1275,6 +1277,8 @@ impl Bus {
         // SDA holds: until the next DOS call writes it, nothing in it
         // counts as the program's.
         self.sda_written = None;
+        // Nor are the machines the state's system runs the ones seen so far.
+        self.vm_directories = Default::default();
         // DOS's Ctrl+C code in the ROM, which a state of an older build
         // lacks.
         crate::bios::write_break_code(self);
