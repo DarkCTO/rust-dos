@@ -980,6 +980,7 @@ mod engine {
             self.ctx.mode = mode & !2;
             self.ctx.far_block = std::ptr::null();
             self.ctx.stack32 = mode & 4 != 0;
+            self.ctx.upper_ram = cpu.bus.upper_is_ram() as u8;
             vga_state(cpu, &mut self.ctx);
             card_state(cpu, &mut self.ctx);
             loop {

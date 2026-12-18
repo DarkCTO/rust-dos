@@ -60,6 +60,9 @@ const EXTENDED: u32 = 0x10_0000;
 const UPPER_START: u32 = (UPPER_RAM.start >> 12) as u32;
 const UPPER_PAGES: u32 = ((UPPER_RAM.end - UPPER_RAM.start) >> 12) as u32;
 const _: () = assert!(UPPER_RAM.start & 0xFFF == 0 && UPPER_RAM.end & 0xFFF == 0);
+// (`dev_read_routine` and `dev_write_routine` read whether it is RAM with
+// an LDRB, whose offset is up to 4095.)
+const _: () = assert!(CTX_UPPER_RAM < 4096);
 
 /// The lowest of `fields`, rounded down to 16 bytes.
 const fn lowest(fields: &[usize]) -> usize {
@@ -169,7 +172,8 @@ pub fn trampoline() -> Trampoline {
 /// `jit_dev_read`'s way in (`JitCtx::dev`), with its arguments: an operand
 /// of W3 bytes at physical address W2, within one page, that the inline
 /// checks didn't take as plain RAM. The upper memory between the ROMs is
-/// RAM (`UPPER_PAGES`), read here into W0 without the call; the rest goes
+/// RAM (`UPPER_PAGES`) unless a system was booted (`JitCtx::upper_ram`),
+/// read here into W0 without the call; the rest goes
 /// on to `jit_dev_read`. Keeping the check here rather than at each
 /// operand keeps the blocks' code as small as without it. X9 and X16 are
 /// changed.
@@ -179,6 +183,8 @@ fn dev_read_routine(ops: &mut Asm) {
         ; sub w9, w2, UPPER_START, lsl 12
         ; cmp w9, UPPER_PAGES, lsl 12
         ; b.hs >helper
+        ; ldrb w9, [x1, CTX_UPPER_RAM as u32]
+        ; cbz w9, >helper
         ; cmp w3, 2
         ; b.lo >byte
         ; b.eq >word
@@ -208,6 +214,8 @@ fn dev_write_routine(ops: &mut Asm) {
         ; sub w9, w2, UPPER_START, lsl 12
         ; cmp w9, UPPER_PAGES, lsl 12
         ; b.hs >helper
+        ; ldrb w9, [x1, CTX_UPPER_RAM as u32]
+        ; cbz w9, >helper
         ; ldr x10, [x1, CTX_CODE_BLOCKS as u32]
         ; lsr w11, w2, crate::bus::GEN_SHIFT as u32
         ; ldrb w11, [x10, x11]

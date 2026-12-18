@@ -1196,7 +1196,14 @@ impl Bus {
     pub fn is_plain_ram(&self, addr: usize, len: usize) -> bool {
         addr + len <= ADDR_VGA_GRAPHICS
             || (addr >= 0x10_0000 && addr + len <= self.ram.len())
-            || (addr >= UPPER_RAM.start && addr + len <= UPPER_RAM.end.min(self.ram.len()) && self.boot.is_none())
+            || (addr >= UPPER_RAM.start && addr + len <= UPPER_RAM.end.min(self.ram.len()) && self.upper_is_ram())
+    }
+
+    /// Whether the upper memory between the ROMs (`UPPER_RAM`) is RAM:
+    /// for the built-in DOS, not for a booted system, where it is empty.
+    #[inline(always)]
+    pub fn upper_is_ram(&self) -> bool {
+        self.boot.is_none()
     }
 
     /// Read `S` bytes (1, 2 or 4) of plain RAM at `addr`, which
@@ -1317,7 +1324,7 @@ impl Bus {
             }
             return (0xFF, None);
         }
-        if self.boot.is_some() && UPPER_RAM.contains(&addr) {
+        if !self.upper_is_ram() && UPPER_RAM.contains(&addr) {
             return (0xFF, None);
         }
         if addr < self.ram.len() {
@@ -1550,7 +1557,7 @@ impl Bus {
             self.note_rom_write(addr);
             return false;
         }
-        if self.boot.is_some() && UPPER_RAM.contains(&addr) {
+        if !self.upper_is_ram() && UPPER_RAM.contains(&addr) {
             return false;
         }
         if addr < self.ram.len() {
