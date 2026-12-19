@@ -48,12 +48,6 @@ fn bios_drive(cpu: &Cpu, dl: u8) -> Option<u8> {
     }
 }
 
-/// Floppy units the BIOS has, whether or not a disk is in them: a mount on
-/// B: alone makes an empty A: unit too.
-fn floppy_count(cpu: &Cpu) -> u8 {
-    if cpu.bus.boot.is_some() { crate::boot::FLOPPY_UNITS } else { cpu.bus.disk.floppy_units() }
-}
-
 /// The hard disk units the BIOS has, 80h up.
 fn hard_disk_count(cpu: &Cpu) -> usize {
     if cpu.bus.boot.is_some() {
@@ -278,7 +272,7 @@ fn image_parameters(cpu: &mut Cpu, dl: u8, disk: &DiskImage) {
     cpu.set_reg8(Register::DH, (g.heads - 1) as u8);
     if dl < 0x80 {
         cpu.set_reg8(Register::BL, disk.bios_type());
-        cpu.set_reg8(Register::DL, floppy_count(cpu));
+        cpu.set_reg8(Register::DL, crate::boot::FLOPPY_UNITS);
         cpu.set_es(0xF000);
         cpu.set_di(crate::bios::DISKETTE_PARAMS);
     } else {
@@ -350,7 +344,7 @@ pub fn handle(cpu: &mut Cpu) {
             if let Some(disk) = &image {
                 image_parameters(cpu, dl, disk);
             } else if dl < 0x80 {
-                let count = floppy_count(cpu);
+                let count = crate::boot::FLOPPY_UNITS;
                 if dl < count {
                     // Floppy: 1.44M (2 heads, 18 sectors, 80 cylinders)
                     cpu.set_reg8(Register::CH, 79);
@@ -397,7 +391,7 @@ pub fn handle(cpu: &mut Cpu) {
         0x15 => {
             let kind = match drive {
                 // A floppy unit without a disk is still there.
-                _ if dl < 0x80 => if dl < floppy_count(cpu) { 0x02 } else { 0 },
+                _ if dl < 0x80 => if dl < crate::boot::FLOPPY_UNITS { 0x02 } else { 0 },
                 None => 0,
                 Some(_) => 0x03,
             };
