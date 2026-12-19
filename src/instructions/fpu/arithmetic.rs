@@ -812,7 +812,10 @@ pub fn fxtract(cpu: &mut Cpu) {
 // F2XM1: 2^x - 1
 pub fn f2xm1(cpu: &mut Cpu) {
     let mut st0 = cpu.fpu_get(0);
-    st0.set_f64(2.0f64.powf(st0.get_f64()) - 1.0);
+    match super::precise::f2xm1(st0) {
+        Some(v) => st0 = v,
+        None => st0.set_f64(2.0f64.powf(st0.get_f64()) - 1.0),
+    }
     cpu.fpu_set(0, st0);
 }
 
@@ -838,7 +841,10 @@ pub fn fyl2x(cpu: &mut Cpu) {
             if x == 0.0 {
                 cpu.set_fpu_flag(FpuFlags::ZE, true);
             }
-            y.set_f64(result);
+            match super::precise::fyl2x(y, x80) {
+                Some(v) => y = v,
+                None => y.set_f64(result),
+            }
         }
     }
     cpu.fpu_set(1, y);
@@ -847,10 +853,14 @@ pub fn fyl2x(cpu: &mut Cpu) {
 
 // FYL2XP1: y * log2(x + 1)
 pub fn fyl2xp1(cpu: &mut Cpu) {
-    let x = cpu.fpu_get(0).get_f64();
+    let x80 = cpu.fpu_get(0);
+    let x = x80.get_f64();
     let mut y = cpu.fpu_get(1);
-    // (ln_1p keeps the small x the instruction is for.)
-    y.set_f64(y.get_f64() * x.ln_1p() * std::f64::consts::LOG2_E);
+    match super::precise::fyl2xp1(y, x80) {
+        Some(v) => y = v,
+        // (ln_1p keeps the small x the instruction is for.)
+        None => y.set_f64(y.get_f64() * x.ln_1p() * std::f64::consts::LOG2_E),
+    }
     cpu.fpu_set(1, y);
     cpu.fpu_pop();
 }

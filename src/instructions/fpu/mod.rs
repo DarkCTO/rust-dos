@@ -5,6 +5,7 @@ pub mod arithmetic;
 pub mod comparison;
 pub mod control;
 pub mod data;
+mod precise;
 pub mod transcendental;
 
 pub fn handle(cpu: &mut Cpu, instr: &Instruction) {

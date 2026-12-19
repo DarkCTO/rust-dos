@@ -969,3 +969,51 @@ fn narrow_sums_take_every_rounding_at_the_edges() {
         Some((-0.0f64).to_bits())
     );
 }
+
+fn push_f64s(cpu: &mut Cpu, values: &[f64]) {
+    for &v in values {
+        let mut f = F80::new();
+        f.set_f64(v);
+        cpu.fpu_push(f);
+    }
+}
+
+#[test]
+fn log_and_exp_round_to_the_registers_64_bits() {
+    // (ST(1), ST(0), the instruction's second byte, ST(0)'s 80 bits after)
+    let cases: [(f64, f64, u8, u128); 7] = [
+        (1.0, 10.0, 0xF1, 0x4000_D49A_784B_CD1B_8AFE), // log2(10), FLDL2T's
+        (3.0, 12.0, 0xF1, 0x4002_AC14_04EA_DF38_396E),
+        (1.0, 0.75, 0xF1, 0xBFFD_D47F_CB8C_0852_F0C1),
+        (0.0, 0.5, 0xF0, 0x3FFD_D413_CCCF_E779_9211), // sqrt(2) - 1
+        (0.0, -0.75, 0xF0, 0xBFFD_CF90_1F5C_E48E_AD21),
+        (0.0, 1.0 / (1u64 << 40) as f64, 0xF0, 0x3FD6_B172_17F7_D20C_F928),
+        (1.5, 1.0 / (1u64 << 20) as f64, 0xF9, 0x3FEC_8A7F_A80B_07DD_26F1),
+    ];
+    for (y, x, op, expected) in cases {
+        let mut cpu = Cpu::new(std::path::PathBuf::from("."));
+        push_f64s(&mut cpu, &[y, x]);
+        testrunners::run_fpu_code(&mut cpu, &[0xD9, op]);
+        assert_eq!(cpu.fpu_get(0).get(), expected, "D9 {op:02X} with {y}, {x}");
+    }
+}
+
+#[test]
+fn visual_basic_power_of_integers_is_exact() {
+    // Visual Basic's x ^ y: y * log2(x), then 2 to that in two parts:
+    // FYL2X; FLD ST; FRNDINT; FSUB ST(1),ST; FXCH; F2XM1; FLD1; FADDP;
+    // FSCALE. A counter waiting for 12 ^ 2 = 144 needs it exact.
+    let code = [
+        0xD9, 0xF1, 0xD9, 0xC0, 0xD9, 0xFC, 0xDC, 0xE9, 0xD9, 0xC9, 0xD9, 0xF0, 0xD9, 0xE8, 0xDE,
+        0xC1, 0xD9, 0xFD,
+    ];
+    for (x, y) in [(12.0, 2.0), (10.0, 3.0), (3.0, 5.0), (7.0, 2.0), (2.0, 10.0), (100.0, 2.0)] {
+        let mut cpu = Cpu::new(std::path::PathBuf::from("."));
+        push_f64s(&mut cpu, &[y, x]);
+        for instruction in code.chunks(2) {
+            testrunners::run_fpu_code(&mut cpu, instruction);
+        }
+        let expected = f64::powf(x, y);
+        assert_eq!(cpu.fpu_get(0).get_f64(), expected, "{x} ^ {y}");
+    }
+}
