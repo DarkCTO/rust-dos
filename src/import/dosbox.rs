@@ -476,6 +476,7 @@ fn import_from(texts: &[&str], bases: &[PathBuf], name: &str, home: Option<&Path
         there
     });
     imported.warnings.extend(missing);
+    imported.host_dir = working_folder(bases, confs.iter().flat_map(|c| &c.autoexec));
     // A Windows installed in DOSBox on its S3 card (DOSBox's default
     // machine, or one of DOSBox-X's S3 chips) has the S3's driver and
     // falls back to safe mode without the card. A configuration that boots
@@ -1199,6 +1200,31 @@ fn autoexec_line(imported: &mut Imported, line: &str, bases: &[PathBuf], home: O
     }
 }
 
+/// DOSBox's working folder for the configuration: the first of `bases`
+/// that a relative host path MOUNT or IMGMOUNT names in `lines` is found
+/// from (in a zipped eXo game too). The game's own batch files mount from
+/// there as it runs (eXo's `imgmount d ".\eXoWin3x\Clue\cd\Blackmail.cue"`
+/// in Clue's RUN.BAT), which the profile's `hostdir=` keeps. None when the
+/// lines mount no relative host path that is there.
+fn working_folder<'a>(bases: &[PathBuf], lines: impl Iterator<Item = &'a String>) -> Option<PathBuf> {
+    let mut relative = Vec::new();
+    for line in lines {
+        let Ok(words) = crate::mount::tokenize(line.trim_start_matches('@').trim()) else { continue };
+        let [verb, _drive, rest @ ..] = words.as_slice() else { continue };
+        if !verb.eq_ignore_ascii_case("mount") && !verb.eq_ignore_ascii_case("imgmount") {
+            continue;
+        }
+        relative.extend(rest.iter().filter(|w| {
+            let p = Path::new(w.as_str());
+            !w.starts_with('-') && !w.contains(':') && !p.is_absolute() && !w.starts_with('~')
+        }).cloned());
+    }
+    let found = |base: &Path, rel: &str| {
+        crate::hostfs::exists(&host_path(base, rel)) || zipped_game(&[base.to_path_buf()], rel).is_some()
+    };
+    bases.iter().find(|base| relative.iter().any(|rel| found(base, rel))).cloned()
+}
+
 /// A path MOUNT names: a DOS path on a drive the lines before mounted
 /// ("C:\GAME\CD.CUE"), or a host path from the working directory.
 fn image_path(
@@ -1274,7 +1300,7 @@ fn resolve(bases: &[PathBuf], rel: &str, notes: &RefCell<Vec<String>>) -> PathBu
 /// (1993).bat`). The game then runs from the zip as it is, with its
 /// changes in the profile's overlay, rather than from files unpacked
 /// beside it. None if the folder is there, or isn't such a game's.
-fn zipped_game(bases: &[PathBuf], rel: &str) -> Option<PathBuf> {
+pub(crate) fn zipped_game(bases: &[PathBuf], rel: &str) -> Option<PathBuf> {
     let path = rel.trim().trim_matches('"').replace('\\', "/");
     if Path::new(&path).is_absolute() || crate::hostfs::has_scheme(Path::new(&path)) {
         return None;
@@ -1559,6 +1585,10 @@ mod tests {
         assert_eq!(imported.drives[1].opts.kind, DriveKind::CdRom);
         let machine = imported.settings.iter().find(|(_, k, _)| k == "machine");
         assert_eq!(machine.map(|(_, _, v)| v.as_str()), Some("svga_s3"), "the Windows in the zip");
+        // DOSBox's working folder, which the game's batch files mount from.
+        assert_eq!(imported.host_dir.as_deref(), Some(root.as_path()));
+        let profile = imported.profile_text(None);
+        assert!(profile.contains(&format!("hostdir={}\n", root.display())), "{}", profile);
         // A folder in it, as a drive of its own.
         let imported = import(&[folder], &bases, "Game1", None);
         assert_eq!(imported.drives.len(), 2, "{:?}", imported.warnings);

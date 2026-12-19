@@ -1177,6 +1177,10 @@ fn a_game_section_names_the_profile() {
     let config = parse("[game]\noverlay=true\nmanual=a.pdf\nmanual=b.png|Map\n", Path::new("/cfg"), None);
     assert!(config.game_overlay && config.warnings.is_empty());
     assert_eq!(config.game_manuals, ["a.pdf", "b.png|Map"]);
+    // The folder MOUNT takes relative paths from, as the launcher's path.
+    let config = parse("[game]\nhostdir=~/eXo\n", Path::new("/cfg"), Some(Path::new("/home/u")));
+    assert_eq!(config.game_hostdir.as_deref(), Some(Path::new("/home/u/eXo")));
+    assert!(config.warnings.is_empty(), "{:?}", config.warnings);
 }
 
 #[test]

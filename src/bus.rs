@@ -204,6 +204,9 @@ pub struct Bus {
     /// The folder of the configuration file (or game profile) whose startup
     /// commands run, which MOUNT -pr takes relative paths from.
     pub config_dir: Option<std::path::PathBuf>,
+    /// The folder MOUNT takes relative host paths from in place of the
+    /// working folder, while a game whose profile has `hostdir=` runs.
+    pub host_dir: Option<std::path::PathBuf>,
     pub cmos: crate::cmos::Cmos,
     /// The XMS driver's allocations and A20 state.
     pub xms: crate::xms::Xms,

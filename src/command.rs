@@ -1378,10 +1378,37 @@ impl ShellCommand for CdCommand {
 ///
 /// DOSBox Staging's command, which took in IMGMOUNT. IMGMOUNT is the same
 /// command, for the batch files made for DOSBox (see the `mount` module).
+/// `word` as MOUNT finds it from a game's `hostdir=`, as the import finds
+/// the paths of the game's configuration: DOSBox's spelling
+/// (`.\eXoWin3x\Clue\cd`, its case and separators) of what is there,
+/// or else the path into the zip of an eXo game that is kept zipped
+/// (`.\eXoWin3x\Clue\cd\Blackmail.cue` in `eXoWin3x\Clue (1996).zip`).
+/// A word that is there already, as a host or DOS path, stays as it is.
+fn zipped_word(dir: &std::path::Path, word: String, locate: &dyn Fn(&str) -> Option<std::path::PathBuf>) -> String {
+    // Only a path: not the drive letter, an option or its value.
+    if word.starts_with('-')
+        || !word.contains(['\\', '/'])
+        || std::path::Path::new(&word).is_absolute()
+        || crate::hostfs::exists(&crate::mount::expand_host_path(&word, dir, None))
+        || locate(&word).is_some_and(|p| crate::hostfs::exists(&p))
+    {
+        return word;
+    }
+    let spelled = crate::import::host_path(dir, word.trim_end_matches(['\\', '/']));
+    if crate::hostfs::exists(&spelled) {
+        return spelled.to_string_lossy().into_owned();
+    }
+    match crate::import::dosbox::zipped_game(&[dir.to_path_buf()], &word) {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => word,
+    }
+}
+
 struct MountCommand;
 impl ShellCommand for MountCommand {
     fn execute(&self, cpu: &mut Cpu, args: &str) {
-        let cwd = std::env::current_dir().unwrap_or_default();
+        // A game's `hostdir=`, DOSBox's working folder, or else rust-dos's.
+        let cwd = cpu.bus.host_dir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         let home = crate::hostdirs::home_dir();
         let disk = &cpu.bus.disk;
         let locate = |path: &str| disk.resolve_path(path);
@@ -1391,8 +1418,12 @@ impl ShellCommand for MountCommand {
             home: home.as_deref(),
             locate: &locate,
         };
+        let in_zip = |tokens: Vec<String>| match &cpu.bus.host_dir {
+            Some(dir) => tokens.into_iter().map(|t| zipped_word(dir, t, &locate)).collect(),
+            None => tokens,
+        };
         // Host paths among the words as the host spells them.
-        match tokenize(args).and_then(|tokens| parse_dos_mount_tokens(&tokens, &paths)) {
+        match tokenize(args).map(in_zip).and_then(|tokens| parse_dos_mount_tokens(&tokens, &paths)) {
             Ok(MountCmd::List) => {
                 print_string(cpu, "Drive Type    Label       Host path\r\n");
                 let disk = &cpu.bus.disk;
@@ -1640,6 +1671,36 @@ mod tests {
         assert!(!cpu.batch.is_active());
         cpu.batch.dispatching = true;
         assert!(z_program(&cpu, "WIN").is_none());
+    }
+
+    /// A game's batch file mounts from DOSBox's working folder, the
+    /// profile's `hostdir=`: into the zip of an eXo game kept zipped (Clue's
+    /// RUN.BAT: `imgmount d ".\eXoWin3x\Clue\cd\Blackmail.cue" -t cdrom`).
+    #[test]
+    fn mount_takes_relative_paths_from_the_games_host_folder() {
+        let root = std::env::temp_dir().join(format!("rustdos_hostdir_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let launchers = root.join("eXoWin3x/!win3x/Game1");
+        std::fs::create_dir_all(&launchers).unwrap();
+        std::fs::create_dir_all(root.join("c")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        std::fs::write(launchers.join("The Game (1993).bat"), "").unwrap();
+        let files = [("Game1/GAME.EXE", b"MZ".as_slice(), false), ("Game1/cd/DATA.TXT", b"on the cd".as_slice(), false)];
+        std::fs::write(root.join("eXoWin3x/The Game (1993).zip"), crate::archive::zip::tests::zip(&files)).unwrap();
+        std::fs::write(root.join("other/FILE.TXT"), "x").unwrap();
+        let mut cpu = Cpu::new(root.join("c"));
+        cpu.bus.host_dir = Some(root.clone());
+        MountCommand.execute(&mut cpu, r#"d ".\eXoWin3x\Game1\cd\" -t cdrom"#);
+        assert_eq!(cpu.bus.disk.drive_kind(3), Some(DriveKind::CdRom));
+        assert!(cpu.bus.disk.is_file(r"D:\DATA.TXT"));
+        // A folder that is there, from the host folder too.
+        MountCommand.execute(&mut cpu, r"e .\other");
+        assert!(cpu.bus.disk.is_file(r"E:\FILE.TXT"));
+        // The drive letter isn't a folder's name, there or not.
+        std::fs::create_dir_all(root.join("f")).unwrap();
+        MountCommand.execute(&mut cpu, r"f .\other\");
+        assert!(cpu.bus.disk.is_file(r"F:\FILE.TXT"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

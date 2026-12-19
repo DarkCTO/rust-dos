@@ -28,6 +28,9 @@ pub struct Imported {
     pub windows: Option<String>,
     /// What didn't come across, to tell the user.
     pub warnings: Vec<String>,
+    /// DOSBox's working folder, which MOUNT takes relative host paths
+    /// from as the game runs (`[game]`'s `hostdir`).
+    pub host_dir: Option<PathBuf>,
 }
 
 impl Imported {
@@ -47,6 +50,9 @@ impl Imported {
         let mut text = format!("[game]\nname={}\noverlay=true\n", self.name);
         if let Some(windows) = &self.windows {
             text.push_str(&format!("windows={}\n", windows));
+        }
+        if let Some(dir) = &self.host_dir {
+            text.push_str(&format!("hostdir={}\n", crate::mount::contract_home(dir, home)));
         }
         text.push_str(&self.settings_text());
         if !self.drives.is_empty() {
@@ -82,6 +88,9 @@ impl Imported {
         }
         if over.input.is_some() {
             self.input = over.input;
+        }
+        if over.host_dir.is_some() {
+            self.host_dir = over.host_dir;
         }
         for (key, value) in over.pad {
             self.pad.retain(|(k, _)| *k != key);

@@ -169,6 +169,7 @@ impl MainHost<'_, '_> {
             return Err(text);
         }
         self.cpu.bus.config_dir = std::path::absolute(dir).ok();
+        self.cpu.bus.host_dir = prepared.hostdir.clone();
         for warning in games::start(self.cpu, &prepared.install, prepared.registry.as_deref()) {
             config_warning(self.cpu, &format!("games/{}.conf: {}", id, warning));
         }
@@ -672,6 +673,7 @@ impl MainHost<'_, '_> {
         self.cpu.bus.log_string(&format!("[CONFIG] The game {} has ended", game.name));
         self.achievements.game_ended();
         self.cpu.bus.config_dir = config_dir(self.saved.file.as_deref());
+        self.cpu.bus.host_dir = None;
         let mut base = game.base.clone();
         // Display Properties' pick stays (`hardware::keep_depth_pick`).
         rust_dos::hardware::keep_depth_pick(self.cpu, &mut base, self.settings);

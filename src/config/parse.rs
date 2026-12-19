@@ -740,6 +740,11 @@ pub fn parse(text: &str, base_dir: &Path, home: Option<&Path>) -> Config {
                             config.game_launcher =
                                 Some(crate::mount::expand_host_path(value, base_dir, home));
                         }
+                        "hostdir" if !value.is_empty() => {
+                            config.game_hostdir =
+                                Some(crate::mount::expand_host_path(value, base_dir, home));
+                        }
+                        "hostdir" => {}
                         "name" => warn("the game's name is empty".to_string()),
                         "year" if value.is_empty() => {}
                         "year" => match crate::games::parse_year(value) {

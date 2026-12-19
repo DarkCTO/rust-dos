@@ -39,6 +39,7 @@ impl Bus {
             installed: Default::default(),
             exit_requested: false,
             config_dir: None,
+            host_dir: None,
             cmos: crate::cmos::Cmos::new(((ram_len >> 10) - 1024) as u32),
             post_code: 0,
             debug_console: Vec::new(),
