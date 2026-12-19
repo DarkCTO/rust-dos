@@ -1017,3 +1017,67 @@ fn visual_basic_power_of_integers_is_exact() {
         assert_eq!(cpu.fpu_get(0).get_f64(), expected, "{x} ^ {y}");
     }
 }
+
+#[test]
+fn visual_basic_3_power_squares_an_extended_value_exactly() {
+    // VBRUN300's x ^ y: FYL2X; FLD1; FCHS; FLD ST(1); FST ST(2); FPREM;
+    // FSCALE; F2XM1; FSUBP; FMUL ST,ST; FSCALE; FSTP ST(1). The square of
+    // 2^(f/2) - 1 - 1 holds more than a double, so FMUL needs its 80 bits.
+    let code = [
+        0xD9, 0xF1, 0xD9, 0xE8, 0xD9, 0xE0, 0xD9, 0xC1, 0xDD, 0xD2, 0xD9, 0xF8, 0xD9, 0xFD, 0xD9,
+        0xF0, 0xDE, 0xE9, 0xD8, 0xC8, 0xD9, 0xFD, 0xDD, 0xD9,
+    ];
+    for (x, y) in [(12.0, 2.0), (10.0, 3.0), (3.0, 5.0), (7.0, 2.0), (100.0, 2.0), (6.0, 3.0)] {
+        let mut cpu = Cpu::new(std::path::PathBuf::from("."));
+        push_f64s(&mut cpu, &[y, x]);
+        for instruction in code.chunks(2) {
+            testrunners::run_fpu_code(&mut cpu, instruction);
+        }
+        assert_eq!(cpu.fpu_get(0).get_f64(), f64::powf(x, y), "{x} ^ {y}");
+    }
+}
+
+#[test]
+fn fmul_of_extended_values_rounds_once_as_the_control_word_says() {
+    // (1 + 2^-63)^2 = 1 + 2^-62 + 2^-126: (control word, the result's 80 bits)
+    let one_plus = 0x3FFF_8000_0000_0000_0001u128;
+    let cases = [
+        (0x037F, 0x3FFF_8000_0000_0000_0002u128), // nearest, 64 bits
+        (0x0B7F, 0x3FFF_8000_0000_0000_0003),     // up, 64 bits
+        (0x027F, 0x3FFF_8000_0000_0000_0000),     // nearest, 53 bits
+        (0x0A7F, 0x3FFF_8000_0000_0000_0800),     // up, 53 bits
+    ];
+    for (control, expected) in cases {
+        let mut cpu = Cpu::new(std::path::PathBuf::from("."));
+        cpu.fpu_control = control;
+        let mut f = F80::new();
+        f.set(one_plus);
+        cpu.fpu_push(f);
+        testrunners::run_fpu_code(&mut cpu, &[0xD8, 0xC8]); // FMUL ST,ST(0)
+        assert_eq!(cpu.fpu_get(0).get(), expected, "control {control:04X}");
+    }
+}
+
+#[test]
+fn fprem_of_extended_values_is_exact() {
+    // 2 log2(12) FPREM -1: the fraction with all 64 bits, the quotient 7
+    // (C0 C3 C1 = 1 1 1); FPREM1 of 2.75 by 1: -0.25, the quotient 3.
+    let two_log2_12 = 0x4001_E570_068E_7EF5_A1E8u128;
+    let cases = [
+        (two_log2_12, -1.0, 0xF8, 0x3FFC_AE00_D1CF_DEB4_3D00u128, [1, 1, 1]),
+        (two_log2_12, 1.0, 0xF5, 0x3FFC_AE00_D1CF_DEB4_3D00, [1, 1, 1]),
+        (0x4000_B000_0000_0000_0000, 1.0, 0xF5, 0xBFFD_8000_0000_0000_0000, [0, 1, 1]),
+    ];
+    for (st0, st1, op, expected, quotient) in cases {
+        let mut cpu = Cpu::new(std::path::PathBuf::from("."));
+        push_f64s(&mut cpu, &[st1]);
+        let mut f = F80::new();
+        f.set(st0);
+        cpu.fpu_push(f);
+        testrunners::run_fpu_code(&mut cpu, &[0xD9, op]);
+        assert_eq!(cpu.fpu_get(0).get(), expected, "D9 {op:02X} of {st0:X} by {st1}");
+        let bits = [FpuFlags::C0, FpuFlags::C3, FpuFlags::C1].map(|f| cpu.get_fpu_flag(f) as u32);
+        assert_eq!(bits, quotient, "D9 {op:02X} of {st0:X} by {st1}: C0 C3 C1");
+        assert!(!cpu.get_fpu_flag(FpuFlags::C2));
+    }
+}

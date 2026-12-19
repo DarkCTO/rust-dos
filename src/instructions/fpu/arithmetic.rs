@@ -235,9 +235,8 @@ pub fn fisubr(cpu: &mut Cpu, instr: &Instruction) {
 pub fn fimul(cpu: &mut Cpu, instr: &Instruction) {
     let addr = calculate_addr(cpu, instr);
     let val = cpu.load_int_to_f80(addr, instr.memory_size()).get_f64();
-    // As a double, as FMUL's (which an F80 set to it comes to).
-    let st0 = cpu.fpu_get(0).get_f64();
-    cpu.fpu_set_f64(0, product(st0, val));
+    // As FMUL's of a double (which an F80 set to it comes to).
+    multiply(cpu, 0, 0, Err(val));
 }
 
 // FIDIV: Divide Integer
@@ -360,25 +359,53 @@ pub fn sum(a: f64, b: f64, sub: bool) -> f64 {
     }
 }
 
+/// ST(dst) = ST(a) * the other operand, ST(b) (`Ok`) or a value: the
+/// doubles' product (`product`), but where a register holds more than its
+/// double, outside fast mode, the exact product rounded as the control
+/// word says (`F80::mul`), as a 387 gives it: the double would round the
+/// operand first (Visual Basic's x ^ y squares one in its last step).
+/// The recompiled code leaves those to this (`Precise::Extended`).
+fn multiply(cpu: &mut Cpu, dst: usize, a: usize, b: Result<usize, f64>) {
+    let extended = |i: usize| !cpu.fpu_is_empty(i) && cpu.fpu_only_double(i).is_none();
+    if !cpu.fpu_fast && (extended(a) || matches!(b, Ok(i) if extended(i))) {
+        let other = match b {
+            Ok(i) if !cpu.fpu_is_empty(i) => Some(cpu.fpu_get(i)),
+            Ok(_) => None,
+            Err(v) => {
+                let mut f = F80::new();
+                f.set_f64(v);
+                Some(f)
+            }
+        };
+        if let Some(p) = other.and_then(|o| cpu.fpu_get(a).mul(o, cpu.fpu_control)) {
+            cpu.fpu_set(dst, p);
+            return;
+        }
+    }
+    let other = match b {
+        Ok(i) => cpu.fpu_get_f64(i),
+        Err(v) => v,
+    };
+    let product = product(cpu.fpu_get_f64(a), other);
+    cpu.fpu_set_f64(dst, product);
+}
+
 // FMUL: Multiply Real
 pub fn fmul(cpu: &mut Cpu, instr: &Instruction) {
     if instr.op0_kind() == OpKind::Memory {
         let val = canon_f64(real_operand(cpu, instr).unwrap_or(0.0));
-        let product = product(cpu.fpu_get_f64(0), val);
-        cpu.fpu_set_f64(0, product);
+        multiply(cpu, 0, 0, Err(val));
     } else {
         let dst_idx = instr.op0_register().number() - Register::ST0.number();
         let src_idx = instr.op1_register().number() - Register::ST0.number();
-        let product = product(cpu.fpu_get_f64(dst_idx), cpu.fpu_get_f64(src_idx));
-        cpu.fpu_set_f64(dst_idx, product);
+        multiply(cpu, dst_idx, dst_idx, Ok(src_idx));
     }
 }
 
 // FMULP: Multiply and Pop
 pub fn fmulp(cpu: &mut Cpu, instr: &Instruction) {
     let idx = get_pop_dst_index(instr);
-    let product = product(cpu.fpu_get_f64(idx), cpu.fpu_get_f64(0));
-    cpu.fpu_set_f64(idx, product);
+    multiply(cpu, idx, idx, Ok(0));
     cpu.fpu_drop();
 }
 
@@ -497,6 +524,14 @@ pub fn fprem_internal(cpu: &mut Cpu, ieee: bool) {
         return;
     }
 
+    // Normal numbers whose exponents are less than 64 apart: exactly, on
+    // the significands.
+    if let Some((remainder, q_bits)) = exact_remainder(st0_obj, st1_obj, ieee) {
+        cpu.fpu_set(0, remainder);
+        quotient_flags(cpu, q_bits);
+        return;
+    }
+
     let st0 = st0_obj.get_f64();
     let st1 = st1_obj.get_f64();
     // Operands outside a double's range need the reduction on the 80
@@ -530,22 +565,63 @@ pub fn fprem_internal(cpu: &mut Cpu, ieee: bool) {
     let mut res = F80::new();
     res.set_f64(remainder);
     cpu.fpu_set(0, res);
+    quotient_flags(cpu, q_bits as u64);
+}
 
+/// A complete reduction's status: C2 clear, and C0, C3 and C1 the
+/// quotient's bits 2, 1 and 0.
+fn quotient_flags(cpu: &mut Cpu, q_bits: u64) {
     cpu.set_fpu_flag(
         FpuFlags::C0 | FpuFlags::C1 | FpuFlags::C2 | FpuFlags::C3,
         false,
     );
+    cpu.set_fpu_flag(FpuFlags::C0, q_bits & 4 != 0);
+    cpu.set_fpu_flag(FpuFlags::C1, q_bits & 1 != 0);
+    cpu.set_fpu_flag(FpuFlags::C3, q_bits & 2 != 0);
+}
 
-    // Set C0, C3, C1 from Q2, Q1, Q0
-    if (q_bits & 4) != 0 {
-        cpu.set_fpu_flag(FpuFlags::C0, true);
+/// FPREM's (FPREM1's with `ieee`) remainder of two normal numbers whose
+/// exponents are less than 64 apart, which it reduces completely, and the
+/// quotient's low bits: exact, from the 64-bit significands, as the x87
+/// gives it (a remainder always fits in them). The remainder has ST(0)'s
+/// sign, or the other where FPREM1's quotient rounds up. None for other
+/// operands, and where the remainder is below the normal range.
+fn exact_remainder(a: F80, b: F80, ieee: bool) -> Option<(F80, u64)> {
+    if !a.is_normal() || !b.is_normal() || a.get_mantissa() >> 63 == 0 || b.get_mantissa() >> 63 == 0 {
+        return None;
     }
-    if (q_bits & 1) != 0 {
-        cpu.set_fpu_flag(FpuFlags::C1, true);
+    let (ea, eb) = (a.get_exponent() as i32, b.get_exponent() as i32);
+    let (ma, mb) = (a.get_mantissa() as u128, b.get_mantissa() as u128);
+    let d = ea - eb;
+    if d >= 64 {
+        return None;
     }
-    if (q_bits & 2) != 0 {
-        cpu.set_fpu_flag(FpuFlags::C3, true);
+    // A = q B + r in units of 2^unit (biased, of the significands' last bit).
+    let (big_a, big_b, unit) = match d {
+        0.. => (ma << d, mb, eb),
+        -1 => (ma, mb << 1, ea),
+        // |a| below half of |b|: a itself, the quotient 0.
+        _ => return Some((a, 0)),
+    };
+    let (mut q, mut r) = (big_a / big_b, big_a % big_b);
+    let mut negative = a.get_sign();
+    if ieee && (2 * r > big_b || (2 * r == big_b && q & 1 != 0)) {
+        r = big_b - r;
+        q += 1;
+        negative = !negative;
     }
+    let mut out = F80::new();
+    if r != 0 {
+        let up = (r as u64).leading_zeros() as i32;
+        let exp = unit - up;
+        if exp < 1 {
+            return None;
+        }
+        out.set_mantissa((r as u64) << up);
+        out.set_exponent(exp as u16);
+    }
+    out.set_sign(negative);
+    Some((out, q as u64))
 }
 
 // FPREM: Partial Remainder (Rounding toward Zero)

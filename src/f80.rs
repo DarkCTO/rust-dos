@@ -600,6 +600,46 @@ impl F80 {
         Some(if sign { -(int as i128) } else { int as i128 })
     }
 
+    /// The product with `b` as a 387 gives it under control word
+    /// `control`: exact, rounded once to the precision field's 24, 53 or
+    /// 64 bits (the reserved setting as 64) as the rounding field says.
+    /// None unless both are normal numbers and the product is one too.
+    pub fn mul(&self, b: F80, control: u16) -> Option<F80> {
+        let (sa, ea, ma) = self.normal_parts()?;
+        let (sb, eb, mb) = b.normal_parts()?;
+        let sign = sa != sb;
+        let mut exp = ea + eb;
+        // In [2^126, 2^128): the leading bit to 127.
+        let mut p = ma as u128 * mb as u128;
+        if p >> 127 != 0 {
+            exp += 1;
+        } else {
+            p <<= 1;
+        }
+        let bits = match control >> 8 & 3 {
+            0 => 24,
+            2 => 53,
+            _ => 64,
+        };
+        let drop = 128 - bits;
+        let mut kept = p >> drop;
+        let rest = p & ((1u128 << drop) - 1);
+        kept += rounds_away(control >> 10 & 3, sign, kept & 1 != 0, rest, 1u128 << (drop - 1)) as u128;
+        if kept >> bits != 0 {
+            kept >>= 1;
+            exp += 1;
+        }
+        let biased = exp + F80_EXP_BIAS;
+        if !(1..0x7FFF).contains(&biased) {
+            return None;
+        }
+        let mut out = F80::new();
+        out.set_mantissa((kept << (64 - bits)) as u64);
+        out.set_exponent(biased as u16);
+        out.set_sign(sign);
+        Some(out)
+    }
+
     /// The value rounded to a significand of `bits` bits (24 for a single,
     /// 53 for a double) as control word rounding `rc` says, as the double
     /// that holds it exactly. None for anything but a normal number, or

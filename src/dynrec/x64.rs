@@ -4212,6 +4212,7 @@ impl Gen<'_> {
                     ; jnz >precise_done
                 );
             }
+            Precise::Extended => {}
             Precise::Compare(a, b) => {
                 // Unordered: the handler. EDX = 1 where equal.
                 dynasm!(self.ops
