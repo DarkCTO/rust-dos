@@ -526,7 +526,9 @@ fn mount_spec(drive: u8, args: Arguments, paths: &PathContext) -> Result<MountSp
 fn find_paths(word: &str, base: &Path, paths: &PathContext) -> Result<Vec<PathBuf>, String> {
     let host = expand_host_path(word, base, paths.home);
     // A file in a package's archive (`game.zip/CD/GAME.CUE`) is there too.
-    let dos = (paths.locate)(word).filter(|p| hostfs::exists(p) || crate::archive::is_member(p));
+    let dos = (paths.locate)(word).filter(|p| {
+        hostfs::exists(p) || crate::archive::is_member(p) || crate::archive::is_member_folder(p)
+    });
     let found = match dos {
         _ if hostfs::is_dir(&host) => host,
         Some(dos) if hostfs::is_file(&dos) || !hostfs::exists(&host) => dos,

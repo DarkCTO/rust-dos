@@ -838,6 +838,29 @@ pub fn member_path(archive: &Path, rel: &str) -> Option<PathBuf> {
     Some(archive.join(found))
 }
 
+/// `member_path` for a folder: the path into the archive at `archive` of
+/// its folder `rel` that files are in, with the archive's spelling of the
+/// names. None if no file of the archive is in such a folder.
+pub fn folder_path(archive: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = rel.trim().trim_matches('"').replace('\\', "/");
+    let rel = rel.trim_matches('/');
+    if rel.is_empty() {
+        return None;
+    }
+    let folder = format!("{}/", rel.to_ascii_lowercase());
+    let files = open(archive).ok()?.files();
+    let file = files.iter().find(|f| f.to_ascii_lowercase().starts_with(&folder))?;
+    Some(archive.join(&file[..rel.len()]))
+}
+
+/// Whether `path` is a folder in an archive (`split`) that files are in.
+pub fn is_member_folder(path: &Path) -> bool {
+    split(path).is_some_and(|(archive, inner)| {
+        let folder = format!("{}/", inner);
+        !inner.is_empty() && open(&archive).is_ok_and(|stack| stack.files().iter().any(|f| f.starts_with(&folder)))
+    })
+}
+
 /// Whether `path` is a file in an archive (`split`).
 pub fn is_member(path: &Path) -> bool {
     split(path).is_some_and(|(archive, inner)| open(&archive).is_ok_and(|stack| stack.files().contains(&inner)))

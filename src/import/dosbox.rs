@@ -1271,7 +1271,9 @@ fn zipped_game(bases: &[PathBuf], rel: &str) -> Option<PathBuf> {
             let rest = parts[i + 1..].join("/");
             return Some(match rest.is_empty() {
                 true => zip,
-                false => crate::archive::member_path(&zip, &rest).unwrap_or_else(|| zip.join(rest)),
+                false => crate::archive::member_path(&zip, &rest)
+                    .or_else(|| crate::archive::folder_path(&zip, &rest))
+                    .unwrap_or_else(|| zip.join(rest)),
             });
         }
     }
@@ -1522,6 +1524,7 @@ mod tests {
         let zip = root.join("eXoWin3x/The Game (1993).zip");
         fs::write(&zip, crate::archive::zip::tests::zip(&files)).unwrap();
         let conf = "[autoexec]\nmount c .\\eXoWin3x\\Game1\\\nimgmount d .\\eXoWin3x\\GAME1\\CD\\GAME.CUE -t cdrom\nc:\nwin game\n";
+        let folder = "[autoexec]\nmount c .\\eXoWin3x\\Game1\nmount d .\\eXoWin3x\\Game1\\CD\\ -t cdrom\n";
         let bases = [launchers.join("DOSBOX"), launchers.clone(), root.join("eXoWin3x/!win3x"), root.join("eXoWin3x"), root.clone()];
         let imported = import(&[conf], &bases, "Game1", None);
         assert_eq!(imported.drives.len(), 2, "{:?}", imported.warnings);
@@ -1530,6 +1533,10 @@ mod tests {
         assert_eq!(imported.drives[1].opts.kind, DriveKind::CdRom);
         let machine = imported.settings.iter().find(|(_, k, _)| k == "machine");
         assert_eq!(machine.map(|(_, _, v)| v.as_str()), Some("svga_s3"), "the Windows in the zip");
+        // A folder in it, as a drive of its own.
+        let imported = import(&[folder], &bases, "Game1", None);
+        assert_eq!(imported.drives.len(), 2, "{:?}", imported.warnings);
+        assert_eq!(imported.drives[1].path, zip.join("cd"), "the zip's spelling");
 
         // Unpacked, the folder is used.
         fs::create_dir_all(root.join("eXoWin3x/Game1")).unwrap();
