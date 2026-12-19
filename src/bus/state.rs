@@ -391,6 +391,7 @@ impl Bus {
             win32_depth_changed: _,
             // The host's: its output, its settings and what it shows.
             config_dir: _,
+            host_dir: _,
             freezes: _,
             frames_drawn: _,
             activity: _,
@@ -826,6 +827,7 @@ impl Bus {
             mixer_changed: _,
             win32_depth_changed: _,
             config_dir: _,
+            host_dir: _,
             freezes: _,
             frames_drawn: _,
             activity: _,

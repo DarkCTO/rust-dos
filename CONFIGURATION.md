@@ -3649,7 +3649,12 @@ batch file in the folder of that name in its `!` folder
 (`eXoWin3x\!win3x\Xplora1\Xplora 1 - Peter Gabriel's Secret World
 (1993).bat`) is, when all its files are in that folder. Importing
 `eXoWin3x\!win3x\Xplora1\dosbox.conf` so changes nothing in the
-collection.
+collection. The folder the configuration's paths are found from, DOSBox's
+working folder, goes in the profile's `[game]` as `hostdir=`: MOUNT and
+IMGMOUNT take relative host paths from it while the game runs, written as
+DOSBox takes them and into a zipped game too, as the game's own batch
+files mount from there (Clue's `RUN.BAT` mounts the CD of the story picked
+with `imgmount d ".\eXoWin3x\Clue\cd\Blackmail.cue" -t cdrom`).
 [Packages](GAME-PACKAGES.md#packages-made-for-dosbox) made for DOSBox are
 imported the same way. A GOG install whose launcher starts a Windows
 program instead of DOSBox becomes a profile for the [built-in

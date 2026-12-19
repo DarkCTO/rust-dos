@@ -404,6 +404,8 @@ pub struct Prepared {
     pub settings: Settings,
     pub drives: Vec<MountSpec>,
     pub autoexec: Vec<String>,
+    /// The folder MOUNT takes relative host paths from (`hostdir=`).
+    pub hostdir: Option<PathBuf>,
     /// What RetroAchievements knows the game by (`achievements=`).
     pub achievements: Option<String>,
     /// Its drives' changes go to its saves folder (`overlay=`,
@@ -548,6 +550,7 @@ pub fn prepare_with_launcher(
         settings,
         drives: own.drives,
         autoexec: own.autoexec,
+        hostdir: own.game_hostdir,
         achievements: own.game_achievements,
         overlay: own.game_overlay,
         input: own.game_input,

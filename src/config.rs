@@ -409,6 +409,11 @@ pub struct Config {
     pub game_name: Option<String>,
     /// Portable machine settings shared with an external launcher.
     pub game_launcher: Option<PathBuf>,
+    /// The host folder MOUNT and IMGMOUNT take relative host paths from as
+    /// the game runs (`[game]`'s `hostdir`): DOSBox's working folder for a
+    /// game imported from its configuration, whose batch files mount from
+    /// there (eXo's `imgmount d ".\eXoWin3x\Clue\cd\Blackmail.cue"`).
+    pub game_hostdir: Option<PathBuf>,
     /// The year a game profile's game came out (`[game]`'s `year`), told
     /// to the almanac with its reports.
     pub game_year: Option<i32>,
