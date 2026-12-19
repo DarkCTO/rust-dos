@@ -435,6 +435,29 @@ fn import_from(texts: &[&str], bases: &[PathBuf], name: &str, home: Option<&Path
         }
         autoexec_line(&mut imported, line, bases, home, &mut roots);
     }
+    // For a game run from its archive (`zipped_game`), a drive whose folder
+    // or image isn't there is one DOSBox's MOUNT or IMGMOUNT fails on, and
+    // its commands go on without it: an eXo game's zip without the floppy
+    // folder its configuration mounts, say. C: stays, which the game can't
+    // start without (`gog::import_confs`).
+    let zipped = imported.drives.iter().any(|d| crate::archive::split(&d.path).is_some());
+    let mut missing = Vec::new();
+    imported.drives.retain(|d| {
+        let there = !zipped
+            || d.drive == crate::disk::DRIVE_C
+            || crate::hostfs::exists(&d.path)
+            || crate::archive::is_member(&d.path)
+            || crate::archive::is_member_folder(&d.path);
+        if !there {
+            missing.push(format!(
+                "drive {}: {} isn't there, so the drive is left out, as DOSBox leaves it out",
+                crate::disk::drive_key(d.drive),
+                d.path.display()
+            ));
+        }
+        there
+    });
+    imported.warnings.extend(missing);
     // A Windows installed in DOSBox on its S3 card (DOSBox's default
     // machine, or one of DOSBox-X's S3 chips) has the S3's driver and
     // falls back to safe mode without the card. A configuration that boots
@@ -1522,6 +1545,11 @@ mod tests {
         let imported = import(&[folder], &bases, "Game1", None);
         assert_eq!(imported.drives.len(), 2, "{:?}", imported.warnings);
         assert_eq!(imported.drives[1].path, zip.join("cd"), "the zip's spelling");
+        // One it hasn't got is left out, as DOSBox leaves it out.
+        let floppy = format!("{}mount a .\\eXoWin3x\\Game1\\floppy\n", folder);
+        let imported = import(&[&floppy], &bases, "Game1", None);
+        assert_eq!(imported.drives.len(), 2, "{:?}", imported.drives);
+        assert!(imported.warnings.iter().any(|w| w.starts_with("drive A:")), "{:?}", imported.warnings);
 
         // Unpacked, the folder is used.
         fs::create_dir_all(root.join("eXoWin3x/Game1")).unwrap();
