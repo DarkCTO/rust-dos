@@ -1267,6 +1267,18 @@ fn fpu_takes_exact_or_fast() {
 }
 
 #[test]
+fn segment_limits_are_on_unless_turned_off() {
+    assert!(Settings::default().segment_limits);
+    let config = parse("[emulator]\nsegment_limits=false\n", Path::new("/cfg"), None);
+    assert_eq!(config.segment_limits, Some(false));
+    assert!(!Settings::from_config(&config).segment_limits);
+
+    let config = parse("[emulator]\nsegment_limits=loose\n", Path::new("/cfg"), None);
+    assert_eq!(config.segment_limits, None);
+    assert!(config.warnings[0].starts_with("line 2: invalid segment_limits 'loose'"), "{:?}", config.warnings);
+}
+
+#[test]
 fn template_is_all_comments() {
     let config = parse(TEMPLATE, Path::new("/cfg"), None);
     assert!(config.warnings.is_empty(), "{:?}", config.warnings);
@@ -1742,6 +1754,7 @@ fn changed_settings() -> Settings {
         cpu: Some(CpuModel::I386),
         core: CoreMode::Dynamic,
         fpu_fast: true,
+        segment_limits: false,
         memsize: Some(32),
         ems: false,
         umb: false,

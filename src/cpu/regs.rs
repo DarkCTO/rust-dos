@@ -154,6 +154,17 @@ impl SegCache {
         }
     }
 
+    /// Let accesses go past the limit of an expand-up segment, up to 4 GB
+    /// from its base, as DOSBox has them (`Cpu::segment_limits` off). The
+    /// limit itself stays, for LSL and the debugger.
+    pub fn lift_limit(&mut self) {
+        let typ = self.attr & 0x0F;
+        let code = typ & 0x08 != 0;
+        if self.attr & 0x10 != 0 && (code || typ & 0x04 == 0) {
+            self.hi = 0xFFFF_FFFF;
+        }
+    }
+
     /// Privilege level of the segment (DPL).
     #[inline(always)]
     pub fn dpl(&self) -> u8 {

@@ -711,6 +711,13 @@ pub struct Cpu {
     /// The FPU adds and subtracts doubles as the host does, not 80 bits
     /// (`fpu=fast`, not exact); set with `set_fpu_fast`.
     pub fpu_fast: bool,
+    /// Whether data segments loaded in protected mode keep their limits
+    /// (`segment_limits`, on by default; set with `set_segment_limits`).
+    /// Off, an expand-up one reaches 4 GB from its base, as in DOSBox,
+    /// which checks no segment limits: for the games that read or write
+    /// past a segment's end, which fault on a real CPU (see
+    /// CONFIGURATION.md).
+    pub segment_limits: bool,
     /// Data segment loads in protected mode that went through, to load the
     /// same selectors again quickly (see `seg::SegLoad`).
     pub(crate) seg_loads: [seg::SegLoad; seg::SEG_LOADS],
@@ -954,6 +961,7 @@ impl Cpu {
             // (`RUST_DOS_FPU=fast` from the environment, as `RUST_DOS_CORE`:
             // the front ends set the configured one.)
             fpu_fast: std::env::var("RUST_DOS_FPU").is_ok_and(|v| v.eq_ignore_ascii_case("fast")),
+            segment_limits: true,
             seg_loads: [seg::SegLoad::NONE; seg::SEG_LOADS],
             dynrec: crate::dynrec::DynState::default(),
         })
@@ -997,6 +1005,16 @@ impl Cpu {
         if fast != self.fpu_fast {
             self.fpu_fast = fast;
             self.dynrec.flush();
+        }
+    }
+
+    /// Keep or lift the limits of the data segments protected mode loads
+    /// from now on (`segment_limits`). The loads kept for loading the same
+    /// selectors again quickly go, as they were made with the old checks.
+    pub fn set_segment_limits(&mut self, on: bool) {
+        if on != self.segment_limits {
+            self.segment_limits = on;
+            self.seg_loads = [seg::SegLoad::NONE; seg::SEG_LOADS];
         }
     }
 

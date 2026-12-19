@@ -399,7 +399,11 @@ impl Cpu {
             }
         }
         self.mark_accessed(selector, &mut desc)?;
-        Ok(desc.cache(selector))
+        let mut cache = desc.cache(selector);
+        if !self.segment_limits && seg != Seg::SS {
+            cache.lift_limit();
+        }
+        Ok(cache)
     }
 
     /// Load CS for a transfer to a code segment in protected mode, at

@@ -522,6 +522,10 @@ pub fn parse(text: &str, base_dir: &Path, home: Option<&Path>) -> Config {
                             Ok(core) => config.core = Some(core),
                             Err(e) => warn(e),
                         },
+                        "segment_limits" => match parse_bool(value) {
+                            Some(on) => config.segment_limits = Some(on),
+                            None => warn(format!("invalid segment_limits '{}' (true or false)", value)),
+                        },
                         "fpu" => match value.to_ascii_lowercase().as_str() {
                             "exact" => config.fpu_fast = Some(false),
                             "fast" => config.fpu_fast = Some(true),
