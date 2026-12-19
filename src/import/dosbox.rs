@@ -425,7 +425,22 @@ fn import_from(texts: &[&str], bases: &[PathBuf], name: &str, home: Option<&Path
     }
     // DOSBox starts on Z:, where GOG's lines "cd .." (and the like) go
     // nowhere; here they would be C:'s.
-    for line in confs.iter().flat_map(|c| &c.autoexec) {
+    let lines: Vec<String> = confs.iter().flat_map(|c| c.autoexec.iter().cloned()).collect();
+    for line in &lines {
+        // A line that fails in DOSBox too, which a game fix writes as it
+        // should be.
+        let fixed = crate::game_fixes::dosbox_line(&lines, line).map(|(fix, with)| {
+            imported.warnings.push(format!(
+                "[autoexec] {} is imported as {}: game fix {}, for {} ({})",
+                line.trim(),
+                with,
+                fix.name,
+                fix.game,
+                fix.reason
+            ));
+            with
+        });
+        let line = fixed.as_ref().unwrap_or(line);
         let command = line.trim_start_matches('@').trim();
         let verb = command.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
         if parse_drive_letter(&verb).is_some() && verb.ends_with(':') {
@@ -1530,6 +1545,19 @@ mod tests {
         fs::rename(&zip, root.join("eXoWin3x/Other (1993).zip")).unwrap();
         let imported = import(&[conf], &bases, "Game1", None);
         assert!(!imported.drives[0].path.starts_with(root.join("eXoWin3x/Other (1993).zip")));
+    }
+
+    #[test]
+    fn a_game_fix_writes_a_broken_line_as_it_should_be() {
+        // eXoWin3x's Shark!, whose RUNEXIT ends Windows as the game starts.
+        let conf = "[autoexec]\nmount c .\\eXoWin3x\\ambShrk \nc:\n@cd cd\n@WIN  RUNEXIT shark16\nexit\n";
+        let imported = import(&[conf], &[PathBuf::from("/")], "Shark", None);
+        assert!(imported.autoexec.iter().any(|l| l == "@win shark16"), "{:?}", imported.autoexec);
+        assert!(imported.warnings.iter().any(|w| w.contains("exo-shark-runexit")), "{:?}", imported.warnings);
+        // The same line for another game stays.
+        let other = conf.replace("ambShrk", "Other");
+        let imported = import(&[&other], &[PathBuf::from("/")], "Other", None);
+        assert!(imported.autoexec.iter().any(|l| l == "@WIN  RUNEXIT shark16"), "{:?}", imported.autoexec);
     }
 
     #[test]
