@@ -160,6 +160,9 @@ pub fn translate(instr: &Instruction, fast: bool, u: &mut Vec<Uop>) -> bool {
         }
         Fmul_m64fp => {
             guard(u, 1);
+            if !fast {
+                precise(u, 1, Precise::Extended);
+            }
             if !double(u, true) {
                 return false;
             }
@@ -207,6 +210,9 @@ pub fn translate(instr: &Instruction, fast: bool, u: &mut Vec<Uop>) -> bool {
         }
         Fimul_m16int | Fimul_m32int => {
             guard(u, 1);
+            if !fast {
+                precise(u, 1, Precise::Extended);
+            }
             if !int(u) {
                 return false;
             }
@@ -395,6 +401,9 @@ pub fn translate(instr: &Instruction, fast: bool, u: &mut Vec<Uop>) -> bool {
         }
         Fmul_m32fp => {
             guard(u, 1);
+            if !fast {
+                precise(u, 1, Precise::Extended);
+            }
             if !single(u) {
                 return false;
             }
@@ -408,6 +417,9 @@ pub fn translate(instr: &Instruction, fast: bool, u: &mut Vec<Uop>) -> bool {
                 return false;
             };
             guard(u, 1 << dst | 1 << src);
+            if !fast {
+                precise(u, 1 << dst | 1 << src, Precise::Extended);
+            }
             u.push(Uop::FGet { x: X0, i: dst });
             u.push(Uop::FGet { x: X1, i: src });
             u.push(Uop::FMul { a: X0, b: X1 });

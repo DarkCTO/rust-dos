@@ -74,6 +74,9 @@ pub enum Precise {
     /// take (`F80::is_unsupported`), whose double is a number: both are
     /// invalid operands, IE.
     Compare(X, X),
+    /// Any rounding (a multiplication's, `arithmetic::multiply`): the
+    /// double would round the operand before it.
+    Extended,
 }
 
 pub const X0: X = X(0);

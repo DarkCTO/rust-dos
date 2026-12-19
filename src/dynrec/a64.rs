@@ -1603,6 +1603,7 @@ impl Gen<'_> {
                     ; b.ne >precise_done
                 );
             }
+            Precise::Extended => {}
             Precise::Compare(a, b) => {
                 // Unordered (V set): the handler. W4 = 1 where equal.
                 dynasm!(self.ops
