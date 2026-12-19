@@ -451,6 +451,12 @@ fn generic_ioctl_describes_floppies_and_hard_disks() {
     ioctl(&mut cpu, 1, 0x0866);
     assert_ne!(cpu.bus.read_32(block + 2), c_serial);
 
+    // Functions MS-DOS doesn't have are invalid, as in DOSBox; Xplora 1
+    // takes a drive that answers 0873h for no drive.
+    assert_eq!(ioctl(&mut cpu, 3, 0x0873), (true, 0x01));
+    assert_eq!(ioctl(&mut cpu, 3, 0x0560), (true, 0x01));
+    assert_eq!(ioctl(&mut cpu, 3, 0x086A), (false, 0)); // unlock volume
+
     // CD-ROMs are redirector drives; unmounted drives are invalid
     assert_eq!(ioctl(&mut cpu, 4, 0x0860), (true, 0x01));
     assert_eq!(ioctl(&mut cpu, 7, 0x0860), (true, 0x0F));
