@@ -673,7 +673,7 @@ fn bios_reports_image_geometry() {
         (cpu.get_reg8(Register::CH), cpu.get_reg8(Register::CL), cpu.get_reg8(Register::DH)),
         (79, 9, 1)
     );
-    assert_eq!((cpu.get_reg8(Register::BL), cpu.get_reg8(Register::DL)), (3, 1));
+    assert_eq!((cpu.get_reg8(Register::BL), cpu.get_reg8(Register::DL)), (3, 2));
 
     // C: (a host directory) is 80h, D: 81h.
     assert_eq!(int13(&mut cpu, 0x08, 0x81, 0, 0, 0, 0), (false, 0));

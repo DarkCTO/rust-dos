@@ -4611,7 +4611,12 @@ they see a real 1.44 MB drive: in the BIOS equipment word and CMOS, as
 INT 13h units 0 and 1 with the diskette parameter table of INT 1Eh, as
 removable drives, and with a 1.44 MB diskette's layout in the drive
 parameter block and IOCTL 440Dh (device type 07h, FAT12), or a disk image's
-own layout. A disk on B: alone makes a two-drive machine with A: empty.
+own layout. The machine has both drives with or without a disk, as the
+PCs of the time did: the equipment word, the CMOS and INT 13h always show
+two floppy units, and an empty one answers as a drive without a diskette.
+Windows 3.1 builds its drive list from them, and some programs count on A:
+and B: being in it (Xplora 1 skips the first two drives when it looks for
+its CD).
 
 Host files and directories whose names aren't valid 8.3 names get short
 names the way Windows 98 SE makes them: the start of the name and the first

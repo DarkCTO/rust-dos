@@ -194,7 +194,8 @@ fn mount_lists_mounts_and_unmounts() {
 
     assert_eq!(run(&mut cpu, "MOUNT -u a"), "Drive A: has been unmounted");
     assert!(!cpu.bus.disk.is_mounted(0));
-    assert_eq!(cpu.bus.read_16(0x0410) & 1, 0);
+    // The drive stays, empty.
+    assert_eq!(cpu.bus.read_16(0x0410) & 1, 1);
     assert_eq!(run(&mut cpu, "MOUNT -u c"), "Drive C: cannot be unmounted");
     assert_eq!(run(&mut cpu, "MOUNT -u z"), "Drive Z: cannot be unmounted");
 

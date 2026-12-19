@@ -453,12 +453,14 @@ impl Bus {
             return;
         }
         // Equipment word: bit 0 = floppy present, bits 6-7 = floppy count - 1.
-        // Only A: and B: are BIOS floppy units. Other bits are left alone.
-        let floppies = self.disk.floppy_units();
-        let mut equipment = self.read_16(0x0410) & !0x00C1;
-        if floppies > 0 {
-            equipment |= 0x0001 | ((floppies as u16 - 1) << 6);
-        }
+        // The machine has both floppy drives, A: and B:, with or without a
+        // disk, as a booted one does (`boot::FLOPPY_UNITS`) and the PCs of
+        // the time did. Windows 3.1 takes the count from here: with none,
+        // it leaves A: and B: out of its drive lists, and Xplora 1, which
+        // skips the first two drives of the list, looks for its CD on the
+        // wrong drive. Other bits are left alone.
+        let floppies = crate::boot::FLOPPY_UNITS;
+        let equipment = self.read_16(0x0410) & !0x00C1 | 0x0001 | ((floppies as u16 - 1) << 6);
         self.write_16(0x0410, equipment);
         self.cmos.set_floppies(floppies);
 
