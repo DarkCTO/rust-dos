@@ -1,0 +1,149 @@
+name: Fork sync
+
+# For the fork DarkCTO/rust-dos only (the job skips anywhere else): keeps
+# it up to date with upstream, dividebysandwich/rust-dos.
+#
+# Every 6 hours (and on a manual run) upstream's main is merged into:
+# - main: upstream plus this file, pushed when the merge is clean;
+# - exo/combined (upstream with the fork's fix branches): pushed when the
+#   merge is clean and the result builds.
+# A merge with conflicts is aborted and that branch is left as it was; it,
+# a failed build or a refused push opens an issue titled "Fork sync needs a
+# hand" (or comments on the open one), which a later clean run closes.
+#
+# A push that changes a file under .github/workflows (upstream's often do)
+# needs a token with the `workflow` scope, which GITHUB_TOKEN can't have:
+# set the repository secret SYNC_TOKEN to a fine-grained token for this
+# repository with Contents and Workflows read and write. Without it the
+# job uses GITHUB_TOKEN, and such a push is refused and reported.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  sync:
+    if: github.repository == 'DarkCTO/rust-dos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Merge upstream into main and exo/combined
+        id: merge
+        env:
+          TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+        run: |
+          set -u
+          problems="$RUNNER_TEMP/problems.md"
+          : > "$problems"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/dividebysandwich/rust-dos.git
+          git fetch --no-tags --quiet upstream main
+          git fetch --no-tags --quiet origin main exo/combined
+          push_url="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          # merge <branch>: 0 merged (a new commit), 1 already up to date,
+          # 2 conflicts (aborted, written to the problems).
+          merge() {
+            git checkout --quiet -B "$1" "origin/$1"
+            if git merge-base --is-ancestor upstream/main HEAD; then
+              echo "$1: up to date with upstream"
+              return 1
+            fi
+            if git merge --no-edit --quiet upstream/main; then
+              echo "$1: merged upstream $(git rev-parse --short upstream/main)"
+              return 0
+            fi
+            {
+              echo "- Merging upstream \`$(git rev-parse --short upstream/main)\` into \`$1\` conflicts in:"
+              git diff --name-only --diff-filter=U | sed 's/^/  - `/; s/$/`/'
+            } >> "$problems"
+            git merge --abort
+            return 2
+          }
+
+          if merge main; then
+            git push --quiet "$push_url" main ||
+              echo "- The push of \`main\` was refused (a workflow file changed? see SYNC_TOKEN in fork-sync.yml)." >> "$problems"
+          fi
+          rc=0
+          merge exo/combined || rc=$?
+          if [ "$rc" = 0 ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        if: steps.merge.outputs.build == 'true'
+        uses: $/.github/actions/apt-install
+        with:
+          packages: libasound2-dev
+          update: false
+
+      - name: Build SDL3
+        if: steps.merge.outputs.build == 'true'
+        uses: $/.github/actions/sdl3
+        with:
+          flavor: ubuntu-latest
+
+      - if: steps.merge.outputs.build == 'true'
+        uses: $/.github/actions/rust-toolchain
+        with:
+          toolchain: stable
+
+      - name: Build the merged exo/combined
+        id: build
+        if: steps.merge.outputs.build == 'true'
+        run: cargo build --locked --bin rust-dos
+
+      - name: Push exo/combined
+        if: steps.merge.outputs.build == 'true' && steps.build.outcome == 'success'
+        env:
+          TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+        run: |
+          git push --quiet "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" exo/combined ||
+            echo "- The push of \`exo/combined\` was refused (a workflow file changed? see SYNC_TOKEN in fork-sync.yml)." >> "$RUNNER_TEMP/problems.md"
+
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ steps.build.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          problems="$RUNNER_TEMP/problems.md"
+          touch "$problems"
+          if [ "$BUILD" = failure ]; then
+            echo "- exo/combined merged with upstream doesn't build, so it wasn't pushed." >> "$problems"
+          fi
+          title="Fork sync needs a hand"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
+            --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -s "$problems" ]; then
+            body="$(cat "$problems")
+
+          Run: $RUN_URL"
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            fi
+            exit 1
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "Synced cleanly: $RUN_URL"
+          fi
