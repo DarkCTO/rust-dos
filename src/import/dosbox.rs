@@ -440,7 +440,10 @@ fn import_from(texts: &[&str], bases: &[PathBuf], name: &str, home: Option<&Path
     // its commands go on without it: an eXo game's zip without the floppy
     // folder its configuration mounts, say. C: stays, which the game can't
     // start without (`gog::import_confs`).
-    let zipped = imported.drives.iter().any(|d| crate::archive::split(&d.path).is_some());
+    let zipped = imported.drives.iter().any(|d| {
+        crate::archive::split(&d.path).is_some()
+            || (crate::archive::is_archive_name(&d.path) && crate::hostfs::is_file(&d.path))
+    });
     let mut missing = Vec::new();
     imported.drives.retain(|d| {
         let there = !zipped
@@ -1546,9 +1549,9 @@ mod tests {
         assert_eq!(imported.drives.len(), 2, "{:?}", imported.warnings);
         assert_eq!(imported.drives[1].path, zip.join("cd"), "the zip's spelling");
         // One it hasn't got is left out, as DOSBox leaves it out.
-        let floppy = format!("{}mount a .\\eXoWin3x\\Game1\\floppy\n", folder);
-        let imported = import(&[&floppy], &bases, "Game1", None);
-        assert_eq!(imported.drives.len(), 2, "{:?}", imported.drives);
+        let floppy = "[autoexec]\nmount c .\\eXoWin3x\\Game1\nmount a .\\eXoWin3x\\Game1\\floppy\n";
+        let imported = import(&[floppy], &bases, "Game1", None);
+        assert_eq!(imported.drives.len(), 1, "{:?}", imported.drives);
         assert!(imported.warnings.iter().any(|w| w.starts_with("drive A:")), "{:?}", imported.warnings);
 
         // Unpacked, the folder is used.
