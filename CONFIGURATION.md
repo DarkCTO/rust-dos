@@ -190,6 +190,17 @@ closes, the left one shows the help on what is selected, and the top
 one saves (F2). The [on-screen keyboard](#on-screen-keyboard) types
 into the window's text fields.
 
+The settings few games need are at the end of a page, under
+**More settings**: the sound cards' and the network card's ports, IRQs
+and DMA channels, the AWE32's RAM, the 3D cards' identity, memory,
+gamma and anisotropic filtering, the Vérité's details, the floppy
+controller, the IDE hard disks, Timer 2's gate, the VFX1's port and 3D
+BIOS, the built-in Windows' color depth and setup list, the IPX and
+Ethernet details, and the serial ports' IRQs and chip. Enter, Right or
+a click shows them under that row, and Enter or Left folds them again.
+The row counts them and says how many differ from the defaults. Each
+page keeps them shown or folded until Rust-DOS quits.
+
 * **Drives:** mount a host directory, a zip or 7z archive, or a disk or
   CD image (Ins), change or
   swap the one a drive shows (Enter; this is how to change discs in the
@@ -2330,6 +2341,10 @@ order.
   * 1254 (Turkish): `tr-TR`.
   * 1257 (Baltic): `et-EE` Estonian, `lt-LT` Lithuanian, `lv-LV`
     Latvian.
+  * 932 (Japanese): `ja-JP`.
+  * 936 (Simplified Chinese): `zh-CN` Chinese (PRC).
+  * 949 (Korean): `ko-KR`.
+  * 950 (Traditional Chinese): `zh-TW` Chinese (Taiwan).
 
   A program made for that language's Windows needs it to show its
   text: its ANSI bytes are read in the locale's code page, and the
@@ -2345,7 +2360,8 @@ order.
   keyboard types the US layout's characters under every locale. Like
   `win32_version`, a change takes effect for the next program that
   starts when none runs, and a saved state goes on under the locale it
-  was saved with.
+  was saved with. The settings window has it on its Emulator page, as
+  *Windows language*.
 * `win32_trace` picks which calls of the built-in Windows' functions
   get a `[W32]` line in the [log file](REFERENCE.md#log-file) (and `[W16]`
   for the 16-bit modules), with the caller's address, the arguments and
@@ -2413,9 +2429,10 @@ order.
   it if asked to (into the game's profile while a game from the Games
   page runs). It lasts for the rest of the run, also where settings
   from before it come back (the end of a game or of a program the
-  almanac set up, a change of the libretro core's options), until the
-  depth is set again: in the settings window, with `CONFIG -SET`, or by
-  a `win32_depth` line in the profile of a game that starts or in the
+  almanac set up, a change of the libretro core's other options), until
+  the depth is set again: in the settings window, with the libretro
+  core's *Windows color depth* option, with `CONFIG -SET`, or by a
+  `win32_depth` line in the profile of a game that starts or in the
   almanac's settings for a program.
 * `win32_desktop` is the size of the built-in Windows' desktop: `640x480`,
   `800x600` or `1024x768`, as Display Properties set it on Windows. Without
@@ -2549,8 +2566,8 @@ order.
   lists them. A change takes effect at the DOS prompt.
 * `known_good_notice` shows a notice as a game starts with a
   configuration that its [metadata file](#game-metadata) calls
-  known-good: `true` (the default) or `false`. In a game's profile, it
-  applies to that game.
+  known-good, or a warning if it has changed since: `true` (the
+  default) or `false`. In a game's profile, it applies to that game.
 
 #### Disks
 
@@ -4183,6 +4200,12 @@ latest=true
 known_good=true
 author=Jane Doe
 revision=1.2.0
+config_hash=sha256:...
+
+[known_good]
+emulator.cpu=486
+emulator.cycles=20000
+sound.sbtype=sb16
 ```
 
 | Section | Setting | Meaning |
@@ -4195,6 +4218,8 @@ revision=1.2.0
 | `[configuration]` | `known_good` | `true` if someone validated that the game runs well with this configuration |
 | `[configuration]` | `author` | Who made the configuration and this file |
 | `[configuration]` | `revision` | The configuration's revision, `1.0.0` without this line |
+| `[configuration]` | `config_hash` | The hash of the `[known_good]` section, written by `rust-dos known-good` |
+| `[known_good]` | `section.key` | The settings the configuration was validated with, written by `rust-dos known-good` |
 
 With `known_good=true`, the notice "Known-good configuration" shows at
 the top of the picture for four seconds as the game starts, with the
@@ -4212,9 +4237,65 @@ game's title in the window's title.*
 
 *The switch for the notice on the settings window's Emulator page.*
 
-Rust-DOS takes the file's word for it: it doesn't check whether the
-configuration was changed since. After changing one, raise its
-`revision` and set `known_good` once the game has been tried with it.
+#### Known-good settings
+
+Once a game runs well with a configuration, record its settings:
+
+```
+rust-dos known-good games/keen4.conf
+```
+
+This writes `known_good=true`, `config_hash` and a `[known_good]`
+section into the metadata file beside it, keeping its other lines. The
+section lists the settings that make the emulated machine and the game
+what they are, one `section.key=value` a line: those that differ from
+Rust-DOS's defaults, the drives by letter and type (not where the host
+keeps them), `[game]`'s `windows`, and the `[autoexec]` and `[launch]`
+lines. It leaves out what is the player's: the window and how the
+picture is shown, volumes and the mixer, hotkeys, the mouse and
+gamepad (`[gamepad]` too), the VR view, the notice itself, and settings
+that name host files or the online room. Comments, the order of lines
+and settings written out at their defaults don't count.
+
+As the game starts, Rust-DOS compares the configuration with them. If it
+has them, the notice "Known-good configuration" shows as before. If not,
+a warning shows instead: "Configuration changed since it was validated
+(revision 1.2.0)", with the first setting that differs, how many more
+do, and the key of the settings window, as "Ctrl+F12 to restore". The
+log lists every difference: a setting changed (`emulator.cycles: 20000
+-> 30000`), added, or removed, with the default it now falls back to. If
+the `[known_good]` section no longer matches `config_hash`, or the
+metadata has a `config_hash` without the section, the warning says the
+known-good settings were edited. In the libretro core, the warning is
+the frontend's message, without the key: restore the settings there
+with `rust-dos known-good --restore`. `known_good_notice=false` turns
+the warning off with the notice.
+
+While the configuration in use differs, the settings window's Games
+page has the row **Restore known-good settings**. Enter lists the
+differences and asks; Enter again writes the recorded values back into
+the file, through the code F2 saves with, so comments and the player's
+own settings stay, and applies them to the machine. A setting added
+since loses its line, so that in a game's profile the configuration
+below gives it again. Drives and `[launch]` lines are left to change by
+hand.
+
+From the command line:
+
+* `rust-dos known-good CONFIG --check` lists the differences and writes
+  nothing. It exits with 0 if the configuration has its known-good
+  settings, 1 if it doesn't, and 2 if there are none or they were
+  edited.
+* `rust-dos known-good CONFIG --restore` puts them back. It exits with
+  0, with 1 if drives or `[launch]` lines still differ and are listed
+  to change by hand, and with 2 if there are none or they were edited.
+
+The metadata file an import copies beside a game's profile has the
+package's own known-good settings, which the profile translates, so a
+start doesn't check the profile against them. Recording the profile's
+settings makes the copy your own file, which a later import leaves
+alone. After changing a configuration on purpose, raise its `revision`
+and record it again once the game has been tried with it.
 
 A [package](GAME-PACKAGES.md) has its `rust-dos.meta` at its root. So
 has a folder that is imported as a whole, such as a GOG install or one
@@ -4271,7 +4352,7 @@ code calls the built-in Windows: its first calls show whether the code
 is there as the game shipped it, and a program whose code differs is
 left as it is. That patch is in the game's memory too, so a save state
 taken after it keeps it. A Windows booted from a disk image loads its
-programs itself, so the Win32 fixes don't reach it. One patches a
+programs itself, so the Win32 fixes don't reach it. Some patch a
 32-bit program's file, which EXEC never loads, as its DOS extender
 reads it through DOS. Others skip a program the game starts, with the
 exit code it would have given, or run a Win32 program on the built-in
@@ -4285,6 +4366,8 @@ as Win32s's; its file and other programs don't change.
 | `jukebox-mod-hang` | Blues Brothers: Jukebox Adventure | The game hangs about 75 seconds into the title screen's music | Takes out the jump to itself in front of the music player's position jump |
 | `jungle-jack-opl-delay` | Jungle Jack (with Sound Blaster music) | The scrolling stutters a few times a second, in DOSBox too, and by the same timing on a real PC: the music driver's waits after each FM register write hide the screen's retrace from the game, which then shows a frame twice | Takes the waits out of the driver, `SOUND\SBLASTER.MDI`, which rust-dos's FM chip doesn't need; it writes the same registers and values. Another game with this build of the driver loses the same waits |
 | `lol2-virtual-size` | Lands of Lore: Guardians of Destiny | In Huline's cantina, after Baccata speaks, the game stops with "Memory allocation of 1309694 bytes failed!!" | Patches its launchers, LOLG.EXE and SETUPG.EXE, when LOLG.DAT is beside them, to give DOS/4GW 32 MB of virtual memory instead of 24 MB |
+| `ishar3-disk-speed-div-zero` | Ishar 3: The Seven Gates of Infinity (GOG `1.00 GOG v2`) | On startup the game exits to DOS with code 1 after switching to graphics mode: its `s.tst` read-speed benchmark divides 9,000,000 by the elapsed 60 Hz ticks without checking for zero, and reads faster than ~9 MB/s (the default `hard_disk_speed=maximum`, `fast` at ~15 MB/s, or a cached drive) take 0 ticks | Patches `START.EXE` as its DOS extender reads it to clamp the elapsed tick count to at least 1, keeping the handle close and fallback path intact |
+| `nfl-football-win31-ticks` | NFL Football (Konami, for Windows, the two-floppy release of 1994, on the built-in Windows) | Before a snap or a kickoff the play clock stands still and a click doesn't snap the ball, at `cycles=auto` and at any speed from about 10000 cycles up. The game adds the milliseconds of each frame's GetTickCount divided by 10 to its clock and drops the remainder, so a frame shorter than 10 ms adds nothing. Its clock moves on every millisecond here, and in steps of about 5 ms on Windows 98 SE, so a fast PC stops it there too; on Windows 3.1, which the game was made for, it moves on in steps of 54.925 ms, and the clock runs at any speed | Gives NFL.EXE's task Windows 3.1's GetTickCount, GetCurrentTime and GetSystemMSecCount, with its messages' times and its timers at the same ticks (as the `win32_shims` setting's `win31` does). Other programs keep Windows 98's |
 | `rebel2-gus-port` | Star Wars: Rebel Assault II (the US rerelease of January 1996) | On the first start the game offers to detect the hardware. With the emulator's default sound cards, answering Yes drops back to the DOS prompt and the game doesn't start (answering No and choosing the card by hand avoids it). A real PC with a Gravis UltraSound at 240h has the same bug: the detection sets the card's mixer through the wrong port, the system timer's, and the timer then runs so fast that the launcher crashes | Patches the launcher, `LAUNCH\RA2.EXE`, as DOS/4GW reads it, so the detection sets the mixer on the card. Detection then finishes and the game plays with UltraSound sound |
 | `microprose-dswap` | F-117A, F-19, Gunship 2000, Covert Action | DSWAP.EXE wants the original install disk and waits for it | Skips DSWAP.EXE with exit code 1, as if the disk was there |
 | `microprose-player` | The same games | Their PLAYER.EXE, the title and cutscene player, loops forever without the copy protection's data | Skips PLAYER.EXE, when DSWAP.EXE is beside it, with exit code 0 |
@@ -4427,6 +4510,33 @@ Loading a state or rewinding in softcore mode starts the achievements'
 logic over, as they wait for their conditions to be false again.
 
 ## Mounting drives
+
+If a program looks for `C:\GAME\PLAY.EXE`, make the folder that contains
+`GAME` drive C:. For example, if the file is in `DOS Files\GAME`, start
+Rust-DOS with `rust-dos --dir "DOS Files"`. To keep that choice, put
+`C = "DOS Files"` under `[drives]` in the configuration file. A relative
+path there starts at the folder containing the configuration file.
+
+At the DOS prompt, C: already has a folder. To change it as in DOSBox,
+unmount it first. If C: is current, the prompt switches to Z:. Mount the
+new folder and switch back to C:. Use a host path, since a path on the
+old C: no longer works after you unmount it.
+
+```dos
+MOUNT -u C
+MOUNT C "DOS Files"
+C:
+```
+
+Unmounting closes open files on C: and leaves the drive empty and
+read-only until you mount the new folder. The old folder stays on your
+computer. To keep it available in DOS too, use `REMOUNT C D` instead of
+`MOUNT -u C` if D: is free. For a folder on that drive, you can then use
+`SUBST C: D:\GAME` and switch back with `C:`.
+
+A save made while C: is empty restores it empty. Older builds reject
+that mapping. In older saves an empty C: looks like an image held in
+memory, so loading one keeps the current C: as before.
 
 Dropping something onto the window uses it: a GOG game's folder or a DOSBox
 configuration file is [imported](#game-profiles) as a game and launched, a
@@ -5013,14 +5123,25 @@ package's `os=win311` puts the system on C: and the game on D:. An image
 of the same name comes before it. It can't be booted or mounted by
 number.
 
-`REMOUNT C D` moves a drive to another letter: the game on C: becomes D:, the shared disk of a system booted from an
-image then mounted on C: (see below). C: is left empty in its place.
+`REMOUNT C D` moves C: to D: and leaves C: empty. A system booted from an
+image then mounted on C: can use D: as its shared disk (see below). Run
+`MOUNT` first to find a free letter. If D: is taken, use a free letter
+in its place in the REMOUNT and SUBST commands below.
 
-`SUBST E: C:\GAMES\KEEN` makes a folder a drive of its own, with what is
-written there going where the folder's drive puts it (a game's changes
-folder, for an archive). `SUBST C: X:\GAME` after `REMOUNT C X` makes a
-game's folder C:, for a game packed in a folder. `SUBST E: /D` takes the drive away again (C: is left empty).
-When a game ends, the drives it changed this way are as they were.
+To make a game's folder the root of C:, run these commands at the DOS
+prompt or in `[autoexec]`:
+
+```dos
+REMOUNT C D
+SUBST C: D:\GAME
+C:
+```
+
+`SUBST E: C:\GAMES\KEEN` makes a folder a drive of its own. Writes go
+where the folder's drive puts them (a game's changes folder for an
+archive). `SUBST E: /D` takes the drive away again. Removing C: this way
+leaves it empty. When a game ends, the drives it changed this way are as
+they were.
 
 ### Host folders in a booted system
 
@@ -5926,9 +6047,9 @@ exits instead, since the run asked for the lock.
 * `rust-dos run` takes it as the emulator does, but reads no
   configuration file, so `run_lock` doesn't apply to it: give it
   `--no-run-lock` or `--run-lock DIR` instead (`rust-dos --no-run-lock
-  run ...`). `rust-dos unpack`, `rust-dos commit` and `rust-dos report`
-  take no lock. The libretro core and `rust-dos-relay` take no lock
-  either.
+  run ...`). `rust-dos unpack`, `rust-dos commit`, `rust-dos report`
+  and `rust-dos known-good` take no lock. The libretro core and
+  `rust-dos-relay` take no lock either.
 
 `rust-dos-lock` holds the lock around any command, so that builds and
 scripts count too, and lists who holds it. `rust-dos lock` does the same

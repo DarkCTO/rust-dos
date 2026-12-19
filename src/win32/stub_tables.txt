@@ -1347,6 +1347,7 @@ iostream: pbackfail
 iostream: doallocate
 _getdiskfree
 _chkesp
+isleadbyte
 
 DLL USER32.DLL
 RegisterClassA
@@ -1916,6 +1917,7 @@ Rundll32Main
 DisplayDibWndProc
 WriteMain
 AttachThreadInput
+MessageBoxDlgProc
 
 DLL GDI32.DLL
 GetStockObject
@@ -4305,6 +4307,8 @@ __WSAFDIsSet
 WSAAsyncGetHostByName
 WSAAsyncGetServByName
 WSACancelAsyncRequest
+WSAEventSelect
+WSAEnumNetworkEvents
 
 DLL MSIMG32.DLL
 vSetDdrawflag
@@ -6516,6 +6520,13 @@ SetupDefaultQueueCallbackA
 SetupInstallFromInfSectionA
 SetupIterateCabinetA
 SetupGetInfInformationA
+SetupCopyOEMInfA
+SetupDiGetClassDevsA
+SetupDiEnumDeviceInfo
+SetupDiGetDeviceRegistryPropertyA
+SetupDiSetDeviceRegistryPropertyA
+SetupDiDestroyDeviceInfoList
+SetupDiGetDeviceInstanceIdA
 
 DLL WINTRUST.DLL
 WinVerifyTrust
@@ -8239,6 +8250,7 @@ __non_rtti_object locator 8
 __badioinfo 36
 lc_time_c 512
 iostream 176
+ctype_locale 514
 
 VARS DDRAW.DLL
 IsLostCache 4096

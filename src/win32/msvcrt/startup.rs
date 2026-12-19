@@ -1622,10 +1622,14 @@ pub fn cxx_unhandled_filter_address() -> u32 {
     own_handler("__CxxUnhandledExceptionFilter")
 }
 
-/// The filter MSVCRT.DLL sets when it loads: terminate() for a C++
-/// exception nothing took. For another it returns 0, and the process ends
-/// as it does with no filter. (MSVCRT.DLL calls a filter set before it
-/// loaded; here one set before stays in place of this one.)
+/// The filter MSVCRT.DLL sets when it loads, in place of the one there
+/// was: terminate() for a C++ exception nothing took. For any other
+/// exception, a record with the C++ code but not its three parameters
+/// and magic number among them, it calls the filter that was there
+/// before it loaded, if there was one, and returns what that returns,
+/// as Windows 98 SE's does (fixtures/probe-msvcrt-filter, `crtuef2.c`'s
+/// step 4). With none it returns 0, and the process ends as it does with
+/// no filter.
 pub fn cxx_unhandled_filter(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
     let record = read32(cpu, args[0])?;
     if read32(cpu, record)? == CXX_EXCEPTION
@@ -1634,7 +1638,20 @@ pub fn cxx_unhandled_filter(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
     {
         return terminate(cpu, &[]);
     }
+    let previous = read32(cpu, state_at(S_PREV_FILTER))?;
+    if previous != 0 {
+        let resume = call::here(cpu);
+        if call_program(cpu, previous, &[args[0]], C_PREV_FILTER, resume, &[]) {
+            return None;
+        }
+    }
     Some(0)
+}
+
+/// The filter there was before MSVCRT.DLL loaded returned `value`, which
+/// MSVCRT's filter returns.
+pub fn previous_filter_returned(cpu: &mut Cpu, value: u32, call: Call) {
+    call::finish(cpu, call.resume, value);
 }
 
 /// Whether the record at `record` is a `throw;`: a C++ exception with no
@@ -2508,11 +2525,13 @@ pub fn setlocale(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
         // and setlocale(LC_NUMERIC, "C").
         if args[0] == LC_ALL || args[0] == LC_CTYPE {
             set_state(cpu, S_CTYPE, locale);
-            let page = match locale {
-                0 => 0,
-                _ => crate::win32::nls::ansi(cpu).number(),
+            let cp = match locale {
+                0 => None,
+                _ => Some(crate::win32::nls::ansi(cpu)),
             };
+            let page = cp.map_or(0, crate::win32::nls::CodePage::number);
             write32(cpu, var_at(V_LC_CODEPAGE), page)?;
+            super::update_ctype_for_locale(cpu, cp)?;
         }
     }
     Some(if state(cpu, S_LOCALE) == 0 {

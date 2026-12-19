@@ -384,6 +384,10 @@ impl Item {
                     [WindowsVersion::Win95, WindowsVersion::Win98, WindowsVersion::Win98Se];
                 each(s, versions, |s, version| s.win32_version = version)
             }
+            Win32Locale => {
+                use crate::config::Win32Locale;
+                each(s, Win32Locale::ALL, |s, locale| s.win32_locale = locale)
+            }
             Win32Desktop => {
                 use crate::config::DesktopSize;
                 let sizes =
@@ -579,7 +583,7 @@ impl Item {
             | Rooms | Relay | Player | VrScene | VrScreenGlow | VrCenter | VrMarkKeyboard | VrSceneScale | VrSeat(_) | VrSeatTurn | VrResolution
             | VrLatitude | VrWeatherSound | Vfx1ViewSize
             | Lan | LanHost | Room | Password | ModemListen | Phonebook => Vec::new(),
-            PortableMode | AlmanacFetch | AlmanacReport => Vec::new(),
+            PortableMode | AlmanacFetch | AlmanacReport | MoreSettings => Vec::new(),
         }
     }
 
