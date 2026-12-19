@@ -40,12 +40,11 @@ impl DiskController {
         if self.is_mounted(drive) && !replace {
             return Err(format!("Drive {} is already mounted", name));
         }
-        // A: and B: are floppies whatever the type asked for, but a CD
-        // can't be one.
-        let floppy_drive = drive < FLOPPY_DRIVES;
-        if floppy_drive && opts.kind == DriveKind::CdRom {
-            return Err(format!("Drive {} is a floppy drive and can't be a CD-ROM", name));
-        }
+        // A: and B: are floppies whatever the type asked for, except a
+        // folder as a CD-ROM: DOSBox's MSCDEX serves one there, and games
+        // set up that way (Gazillionaire's CD is A:) look for it there.
+        // A CD image still can't go in a floppy drive.
+        let floppy_drive = drive < FLOPPY_DRIVES && opts.kind != DriveKind::CdRom;
         let spec = MountSpec { drive, path: path.to_path_buf(), opts: opts.clone() };
         // An archive: its files, or the disk or CD image in it (or the one
         // the path names in it), through an overlay; the changes go to

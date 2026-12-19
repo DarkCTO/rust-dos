@@ -1290,7 +1290,9 @@ fn a_and_b_are_always_floppies() {
     disk.unmount(1).unwrap();
     assert_eq!(disk.floppy_units(), 1);
 
-    assert!(disk.mount(1, &base.join("b"), cdrom(), false).unwrap_err().contains("floppy"));
+    // A CD image can't go in a floppy drive (a folder as a CD can, as
+    // DOSBox lets it: see a_folder_mounts_as_a_cd_rom_in_a_floppy_drive).
+    assert!(disk.mount(1, &base.join("game.iso"), cdrom(), false).unwrap_err().contains("floppy"));
     assert!(disk.mount(1, &base.join("game.iso"), MountOptions::default(), false).is_err());
     assert!(!disk.is_mounted(1));
 
@@ -4618,4 +4620,28 @@ fn remove_directory_for_win32_works_on_fat_image_long_names() {
     assert!(!disk.long_name_call(|d| d.exists(r"D:\My Folder")));
     assert_eq!(disk.get_current_directory_of(DRIVE_D).as_deref(), Some(""));
     assert_eq!(disk.remove_directory_for_win32(r"D:\"), Err(0x05));
+}
+
+#[test]
+fn a_folder_mounts_as_a_cd_rom_in_a_floppy_drive_as_dosbox_lets_it() {
+    // Gazillionaire's eXo setup: `mount a .\Gaz\cd\ -t cdrom`, and the game
+    // looks for its CD as A:.
+    let base = scratch("cd_on_a");
+    fs::create_dir_all(base.join("c")).unwrap();
+    fs::create_dir_all(base.join("cd")).unwrap();
+    fs::write(base.join("cd/ALEX2.WAV"), b"on the cd").unwrap();
+    let mut disk = DiskController::new(base.join("c"));
+    let cd = MountOptions { kind: DriveKind::CdRom, ..MountOptions::default() };
+    disk.mount(0, &base.join("cd"), cd.clone(), false).unwrap();
+    let info = disk.drive_info(0).unwrap();
+    assert_eq!((info.kind, info.read_only), (DriveKind::CdRom, true));
+    assert_eq!(disk.drives_of_kind(DriveKind::CdRom), [0]);
+    let h = disk.open_file(r"A:\ALEX2.WAV", 0, PSP).unwrap();
+    assert_eq!(disk.read_file(h, 32).unwrap(), b"on the cd");
+    // A folder without -t cdrom is still a floppy there, and a CD image
+    // still can't go in a floppy drive.
+    disk.mount(1, &base.join("cd"), MountOptions::default(), false).unwrap();
+    assert_eq!(disk.drive_kind(1), Some(DriveKind::Floppy));
+    fs::write(base.join("GAME.ISO"), vec![0u8; 2048 * 20]).unwrap();
+    assert!(disk.mount(1, &base.join("GAME.ISO"), cd, true).is_err());
 }

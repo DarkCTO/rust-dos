@@ -188,7 +188,9 @@ fn a_and_b_are_bios_floppies_whatever_their_type() {
     // Not a fixed disk: C: stays the only one.
     assert_eq!(cpu.bus.read_8(0x0475), 1);
     assert_eq!(int13(&mut cpu, 0x02, 0x81), (true, 0xAA));
-    assert!(cpu.bus.mount_drive(1, &base.join("b"), kind(DriveKind::CdRom), false).is_err());
+    // A folder as a CD-ROM in B: (as DOSBox lets it) isn't a floppy unit.
+    cpu.bus.mount_drive(1, &base.join("b"), kind(DriveKind::CdRom), false).unwrap();
+    assert_eq!(cpu.bus.disk.drive_kind(1), Some(DriveKind::CdRom));
     assert_eq!(cpu.bus.read_16(0x0410), 0x0027);
 }
 

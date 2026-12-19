@@ -4635,7 +4635,11 @@ same way (one copied there whole by an older Rust-DOS is still used).
 `-inplace` and `-overlay` can't be given together.
 
 A: and B: are always floppy drives, whatever type the mount gives, and
-can't hold a CD or a partitioned hard disk image. Programs see them the way
+can't hold a CD image or a partitioned hard disk image. The one exception
+is a folder mounted with `-t cdrom`, which DOSBox lets be a CD-ROM drive
+there: `mount a cd -t cdrom` gives a CD-ROM drive A: that MSCDEX serves, for
+games set up that way (Gazillionaire, in eXoWin3x, has its CD as A:).
+Otherwise programs see them the way
 they see a real 1.44 MB drive: in the BIOS equipment word and CMOS, as
 INT 13h units 0 and 1 with the diskette parameter table of INT 1Eh, as
 removable drives, and with a 1.44 MB diskette's layout in the drive
