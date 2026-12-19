@@ -386,6 +386,7 @@ fn import_confs(
         .iter()
         .find(|d| d.drive == crate::disk::DRIVE_C)
         && !fs::exists(&c.path)
+        && !crate::archive::is_member(&c.path)
     {
         return Err(format!(
             "{}: the configuration mounts C: from {}, which isn't there",
