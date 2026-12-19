@@ -2008,6 +2008,12 @@ pub(super) fn dispatch(cpu: &mut Cpu, ah: u8) {
                 0x08 => {
                     let drive = dos_drive_number(cpu, cpu.get_reg8(Register::BL));
                     match cpu.bus.disk.drive_kind(drive) {
+                        // A: and B: are the BIOS's floppy drives, with a
+                        // disk in them or not (see `select_dos_drive`).
+                        None if drive < 2 => {
+                            cpu.set_ax(0);
+                            cpu.set_cpu_flag(CpuFlags::CF, false);
+                        }
                         None => {
                             cpu.set_ax(0x0F); // Invalid drive
                             cpu.set_cpu_flag(CpuFlags::CF, true);
@@ -2031,6 +2037,12 @@ pub(super) fn dispatch(cpu: &mut Cpu, ah: u8) {
                 0x09 => {
                     let drive = dos_drive_number(cpu, cpu.get_reg8(Register::BL));
                     match cpu.bus.disk.drive_kind(drive) {
+                        // An empty floppy drive is a local drive too. Toy
+                        // Story's drive list counts on A: being there.
+                        None if drive < 2 => {
+                            cpu.set_dx(0x0802);
+                            cpu.set_cpu_flag(CpuFlags::CF, false);
+                        }
                         None => {
                             cpu.set_ax(0x0F);
                             cpu.set_cpu_flag(CpuFlags::CF, true);

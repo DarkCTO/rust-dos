@@ -403,6 +403,9 @@ fn ioctl_reports_drive_types() {
     assert_eq!(remote(&mut cpu, 3), (false, 0x0802));
     assert_eq!(remote(&mut cpu, 4), (false, 0x1000));
     assert!(remote(&mut cpu, 7).0);
+    // B: has no disk, but the drive is there: a local, removable drive
+    assert_eq!(removable(&mut cpu, 2), (false, 0));
+    assert_eq!(remote(&mut cpu, 2), (false, 0x0802));
 
     // Device info for a file handle carries its drive number, and bit 6
     // set until the file is written, as on MS-DOS 7.10
