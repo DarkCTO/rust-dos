@@ -54,6 +54,7 @@ mod glide;
 pub(crate) mod heap;
 pub mod identity;
 mod imagehlp;
+mod iphlpapi;
 mod imm32;
 pub(crate) mod inf;
 pub(crate) mod kernel32;
@@ -2282,7 +2283,11 @@ pub(crate) fn create_process_from(
         cpu.bus.win32.pool = memory::Pool::take(&mut cpu.bus, loader::MIN_MEMORY);
     }
     // A program whose file a game fix patches as it loads (`game_fixes`:
-    // Test Drive 4's race camera).
+    // Test Drive 4's race camera). A Win16 program's fixes are its task's
+    // (`win16::task`).
+    if !win16 {
+        cpu.bus.log_listed_misses(crate::game_fixes::Start::Win32, path, file);
+    }
     let patched = patch_at_load(cpu, path, file);
     let file = patched.as_deref().unwrap_or(file);
     let console = rust_dos_pe::Headers::parse(file)

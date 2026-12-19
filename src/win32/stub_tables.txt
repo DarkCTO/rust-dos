@@ -1917,6 +1917,7 @@ Rundll32Main
 DisplayDibWndProc
 WriteMain
 AttachThreadInput
+MessageBoxDlgProc
 
 DLL GDI32.DLL
 GetStockObject
@@ -4097,6 +4098,7 @@ DocumentPropertiesA
 
 DLL MPR.DLL
 WNetGetConnectionA
+WNetGetUserA
 
 DLL D3D8.DLL
 D3D8GetSWInfo
@@ -4263,6 +4265,7 @@ SymUnloadModule
 UnDecorateSymbolName
 ImageNtHeader
 ReBaseImage
+EnumerateLoadedModules
 
 DLL WS2_32.DLL
 accept
@@ -6529,6 +6532,9 @@ SetupDiGetDeviceInstanceIdA
 
 DLL WINTRUST.DLL
 WinVerifyTrust
+
+DLL IPHLPAPI.DLL
+GetAdaptersInfo
 
 MODULE KERNEL
 CallReturn16
