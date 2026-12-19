@@ -1302,7 +1302,9 @@ fn a_and_b_are_always_floppies() {
     disk.unmount(1).unwrap();
     assert_eq!(disk.floppy_units(), 1);
 
-    assert!(disk.mount(1, &base.join("b"), cdrom(), false).unwrap_err().contains("floppy"));
+    // A CD image can't go in a floppy drive (a folder as a CD can, as
+    // DOSBox lets it: see a_folder_mounts_as_a_cd_rom_in_a_floppy_drive).
+    assert!(disk.mount(1, &base.join("game.iso"), cdrom(), false).unwrap_err().contains("floppy"));
     assert!(disk.mount(1, &base.join("game.iso"), MountOptions::default(), false).is_err());
     assert!(!disk.is_mounted(1));
 
@@ -1620,6 +1622,40 @@ fn a_file_on_an_image_is_found_by_its_long_name() {
     // A folder, or a name that isn't there, isn't a file.
     assert_eq!(disk.fat_file_by_long_name(r"C:\MY GAME"), None);
     assert_eq!(disk.fat_file_by_long_name(r"C:\MY GAME\NONE.EXE"), None);
+}
+
+#[test]
+fn loading_an_empty_c_hides_the_current_host_folder() {
+    let base = scratch("empty_c");
+    fs::write(base.join("MARK.TXT"), b"original").unwrap();
+    let mut disk = DiskController::new(base.clone());
+    disk.empty_drive_c();
+    disk.set_current_drive(DRIVE_Z);
+    let mut w = crate::savestate::Writer::new();
+    disk.save_state(&mut w);
+
+    let mut loaded = DiskController::new(base.clone());
+    assert!(loaded.is_file("C:\\MARK.TXT"));
+    loaded.load_state(&mut crate::savestate::Reader::new(&w.buf)).unwrap();
+    assert_eq!(loaded.get_current_drive(), DRIVE_Z);
+    assert_eq!(loaded.drive_kind(DRIVE_C), Some(DriveKind::Virtual));
+    assert!(!loaded.is_file("C:\\MARK.TXT"));
+    assert!(loaded.create_file("C:\\NEW.TXT", PSP).is_err());
+    assert_eq!(fs::read(base.join("MARK.TXT")).unwrap(), b"original");
+}
+
+#[test]
+fn loading_c_without_a_host_path_keeps_an_image_in_memory() {
+    let mut disk = DiskController::new(scratch("memory_c"));
+    let image = DiskImage::blank_hard_disk("C.IMG", 8 << 20, None).unwrap();
+    disk.mount_disk_image(DRIVE_C, image, MountOptions::default()).unwrap();
+    let handle = disk.create_file("C:\\MARK.TXT", PSP).unwrap();
+    disk.close_file(handle);
+    let mut w = crate::savestate::Writer::new();
+    disk.save_state(&mut w);
+
+    disk.load_state(&mut crate::savestate::Reader::new(&w.buf)).unwrap();
+    assert!(disk.is_file("C:\\MARK.TXT"));
 }
 
 #[test]
@@ -4596,4 +4632,28 @@ fn remove_directory_for_win32_works_on_fat_image_long_names() {
     assert!(!disk.long_name_call(|d| d.exists(r"D:\My Folder")));
     assert_eq!(disk.get_current_directory_of(DRIVE_D).as_deref(), Some(""));
     assert_eq!(disk.remove_directory_for_win32(r"D:\"), Err(0x05));
+}
+
+#[test]
+fn a_folder_mounts_as_a_cd_rom_in_a_floppy_drive_as_dosbox_lets_it() {
+    // Gazillionaire's eXo setup: `mount a .\Gaz\cd\ -t cdrom`, and the game
+    // looks for its CD as A:.
+    let base = scratch("cd_on_a");
+    fs::create_dir_all(base.join("c")).unwrap();
+    fs::create_dir_all(base.join("cd")).unwrap();
+    fs::write(base.join("cd/ALEX2.WAV"), b"on the cd").unwrap();
+    let mut disk = DiskController::new(base.join("c"));
+    let cd = MountOptions { kind: DriveKind::CdRom, ..MountOptions::default() };
+    disk.mount(0, &base.join("cd"), cd.clone(), false).unwrap();
+    let info = disk.drive_info(0).unwrap();
+    assert_eq!((info.kind, info.read_only), (DriveKind::CdRom, true));
+    assert_eq!(disk.drives_of_kind(DriveKind::CdRom), [0]);
+    let h = disk.open_file(r"A:\ALEX2.WAV", 0, PSP).unwrap();
+    assert_eq!(disk.read_file(h, 32).unwrap(), b"on the cd");
+    // A folder without -t cdrom is still a floppy there, and a CD image
+    // still can't go in a floppy drive.
+    disk.mount(1, &base.join("cd"), MountOptions::default(), false).unwrap();
+    assert_eq!(disk.drive_kind(1), Some(DriveKind::Floppy));
+    fs::write(base.join("GAME.ISO"), vec![0u8; 2048 * 20]).unwrap();
+    assert!(disk.mount(1, &base.join("GAME.ISO"), cd, true).is_err());
 }

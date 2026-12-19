@@ -1379,7 +1379,7 @@ what it holds unless `"type"` says; `GET /api/drive` then shows
 more images to the drive, and `POST /api/drive/swap` puts the next one in
 every drive with a list, as Ctrl+F4 does (`images` and `image_index` in
 `GET /api/drive` show which). A: and B: are always floppies, whatever
-`"type"` says, and refuse CD images. `DELETE /api/drive/D` unmounts a drive, and `GET /api/drive` lists
+`"type"` says but a folder as `"cdrom"`, and refuse CD images. `DELETE /api/drive/D` unmounts a drive, and `GET /api/drive` lists
 them. At the DOS prompt, the `MOUNT` and `IMGMOUNT` commands do the same.
 
 `/api/drive/swap` runs when the request comes, which in deterministic

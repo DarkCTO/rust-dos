@@ -40,12 +40,11 @@ impl DiskController {
         if self.is_mounted(drive) && !replace {
             return Err(format!("Drive {} is already mounted", name));
         }
-        // A: and B: are floppies whatever the type asked for, but a CD
-        // can't be one.
-        let floppy_drive = drive < FLOPPY_DRIVES;
-        if floppy_drive && opts.kind == DriveKind::CdRom {
-            return Err(format!("Drive {} is a floppy drive and can't be a CD-ROM", name));
-        }
+        // A: and B: are floppies whatever the type asked for, except a
+        // folder as a CD-ROM: DOSBox's MSCDEX serves one there, and games
+        // set up that way (Gazillionaire's CD is A:) look for it there.
+        // A CD image still can't go in a floppy drive.
+        let floppy_drive = drive < FLOPPY_DRIVES && opts.kind != DriveKind::CdRom;
         let spec = MountSpec { drive, path: path.to_path_buf(), opts: opts.clone() };
         // An archive: its files, or the disk or CD image in it (or the one
         // the path names in it), through an overlay; the changes go to
@@ -645,10 +644,9 @@ impl DiskController {
         Ok(())
     }
 
-    /// C: empty and read-only in place of what was there, which is mounted
-    /// elsewhere now (REMOUNT): C: is always there.
+    /// Leave C: empty and read-only. DOS always has a C: drive.
     pub fn empty_drive_c(&mut self) {
-        self.close_drive_files(DRIVE_C);
+        self.release_drive_files(DRIVE_C);
         self.drives[DRIVE_C as usize] = Some(Self::memory_drive(MemFs::new(), ""));
     }
 
@@ -664,15 +662,19 @@ impl DiskController {
                 drive_letter(drive)
             ));
         }
-        self.close_drive_files(drive);
-        if let Some(root) = self.drive(drive).and_then(|d| d.host_root()) {
-            self.host_dirs.closed.drop_under(root);
-        }
+        self.release_drive_files(drive);
         self.drives[drive as usize] = None;
         if self.current_drive == drive {
             self.current_drive = DRIVE_C;
         }
         Ok(())
+    }
+
+    fn release_drive_files(&mut self, drive: u8) {
+        self.close_drive_files(drive);
+        if let Some(root) = self.drive(drive).and_then(|d| d.host_root()) {
+            self.host_dirs.closed.drop_under(root);
+        }
     }
 
     fn close_drive_files(&mut self, drive: u8) {
