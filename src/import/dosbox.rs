@@ -1199,6 +1199,9 @@ fn resolve(bases: &[PathBuf], rel: &str, notes: &RefCell<Vec<String>>) -> PathBu
     if let Some(found) = candidates.clone().find(|p| crate::hostfs::exists(p)) {
         return found;
     }
+    if let Some(found) = zipped_game(bases, rel) {
+        return found;
+    }
     if let Some((found, end)) = moved(bases, rel) {
         let tried: Vec<String> = candidates.clone().map(|p| p.display().to_string()).collect();
         notes.borrow_mut().push(format!(
@@ -1217,6 +1220,70 @@ fn resolve(bases: &[PathBuf], rel: &str, notes: &RefCell<Vec<String>>) -> PathBu
         .map(|base| host_path(base, rel))
         .or_else(|| candidates.clone().next())
         .unwrap_or_else(|| PathBuf::from(rel))
+}
+
+/// The relative path `rel` into a game's folder that an eXo collection
+/// keeps zipped: the path into the zip (`archive::split`), from its common
+/// folder, which is the game's folder. eXo's collections install a game by
+/// unpacking `<collection>\Name (Year).zip`, whose files are in the game's
+/// folder (`eXoWin3x\Xplora1\`), the one its configuration mounts, and
+/// the collection's `!` folder has a folder of the same name with the
+/// configuration and the batch file that starts the game, named as the zip
+/// (`eXoWin3x\!win3x\Xplora1\Xplora 1 - Peter Gabriel's Secret World
+/// (1993).bat`). The game then runs from the zip as it is, with its
+/// changes in the profile's overlay, rather than from files unpacked
+/// beside it. None if the folder is there, or isn't such a game's.
+fn zipped_game(bases: &[PathBuf], rel: &str) -> Option<PathBuf> {
+    let path = rel.trim().trim_matches('"').replace('\\', "/");
+    if Path::new(&path).is_absolute() || crate::hostfs::has_scheme(Path::new(&path)) {
+        return None;
+    }
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+    if parts.contains(&"..") {
+        return None;
+    }
+    for base in bases {
+        let mut collection = base.clone();
+        for (i, part) in parts.iter().enumerate() {
+            let folder = host_path(&collection, part);
+            if crate::hostfs::exists(&folder) {
+                collection = folder;
+                continue;
+            }
+            let Some(zip) = game_zip(&collection, part) else {
+                break;
+            };
+            let rest = parts[i + 1..].join("/");
+            return Some(match rest.is_empty() {
+                true => zip,
+                false => crate::archive::member_path(&zip, &rest).unwrap_or_else(|| zip.join(rest)),
+            });
+        }
+    }
+    None
+}
+
+/// The zip in the eXo collection `collection` that unpacks to its game
+/// folder `folder` (`zipped_game`): the one named as the batch file in
+/// the folder of that name in one of its `!` folders, whose files are all
+/// in `folder`.
+fn game_zip(collection: &Path, folder: &str) -> Option<PathBuf> {
+    let entries = crate::hostfs::read_dir(collection).ok()?;
+    let stem = entries
+        .iter()
+        .filter(|e| e.is_dir && e.name.to_string_lossy().starts_with('!'))
+        .map(|e| host_path(&e.path, folder))
+        .filter(|game| crate::hostfs::is_dir(game))
+        .find_map(|game| crate::make_config::exo_bat_stem(crate::make_config::bat_stems(&game).ok()?))?;
+    let name = format!("{}.zip", stem);
+    let zip = entries.iter().find(|e| !e.is_dir && e.name.to_string_lossy().eq_ignore_ascii_case(&name))?;
+    let mut file = crate::hostfs::File::open(&zip.path).ok()?;
+    let listed = crate::archive::zip::central_directory(&mut file).ok()?;
+    let in_folder = |name: &str| {
+        name.split('/').next().is_some_and(|top| top.eq_ignore_ascii_case(folder)) && name.contains('/')
+            || name.trim_end_matches('/').eq_ignore_ascii_case(folder)
+    };
+    (!listed.is_empty() && listed.iter().all(|e| in_folder(&e.name()))).then(|| zip.path.clone())
 }
 
 /// The relative path `rel` found from one of `bases` without the folders
@@ -1418,6 +1485,51 @@ mod tests {
             Some("svga"),
             "no Windows"
         );
+    }
+
+    #[test]
+    fn an_exo_game_still_in_its_zip_runs_from_it() {
+        // eXo's tree: the game's configuration and batch file in the `!`
+        // folder, and the game zipped in the collection, its files in the
+        // folder the configuration mounts.
+        let root = scratch("exo_zip");
+        let launchers = root.join("eXoWin3x/!win3x/Game1");
+        fs::create_dir_all(&launchers).unwrap();
+        fs::write(launchers.join("The Game (1993).bat"), "").unwrap();
+        fs::write(launchers.join("install.bat"), "").unwrap();
+        let s3 = "[boot]\r\ndisplay.drv=s3.drv\r\n";
+        let files = [
+            ("Game1/", b"".as_slice(), false),
+            ("Game1/GAME/GAME.EXE", b"MZ".as_slice(), false),
+            ("Game1/WINDOWS/SYSTEM.INI", s3.as_bytes(), false),
+            ("Game1/cd/Game.cue", b"FILE \"Game.bin\" BINARY\n".as_slice(), false),
+        ];
+        let zip = root.join("eXoWin3x/The Game (1993).zip");
+        fs::write(&zip, crate::archive::zip::tests::zip(&files)).unwrap();
+        let conf = "[autoexec]\nmount c .\\eXoWin3x\\Game1\\\nimgmount d .\\eXoWin3x\\GAME1\\CD\\GAME.CUE -t cdrom\nc:\nwin game\n";
+        let bases = [launchers.join("DOSBOX"), launchers.clone(), root.join("eXoWin3x/!win3x"), root.join("eXoWin3x"), root.clone()];
+        let imported = import(&[conf], &bases, "Game1", None);
+        assert_eq!(imported.drives.len(), 2, "{:?}", imported.warnings);
+        assert_eq!(imported.drives[0].path, zip);
+        assert_eq!(imported.drives[1].path, zip.join("cd/Game.cue"), "the zip's spelling");
+        assert_eq!(imported.drives[1].opts.kind, DriveKind::CdRom);
+        let machine = imported.settings.iter().find(|(_, k, _)| k == "machine");
+        assert_eq!(machine.map(|(_, _, v)| v.as_str()), Some("svga_s3"), "the Windows in the zip");
+
+        // Unpacked, the folder is used.
+        fs::create_dir_all(root.join("eXoWin3x/Game1")).unwrap();
+        let imported = import(&[conf], &bases, "Game1", None);
+        assert_eq!(imported.drives[0].path, root.join("eXoWin3x/Game1"));
+
+        // Not a zip of the game's folder, or not the batch file's: left as
+        // it was.
+        fs::remove_dir_all(root.join("eXoWin3x/Game1")).unwrap();
+        fs::write(&zip, crate::archive::zip::tests::zip(&[("Other/GAME.EXE", b"MZ", false)])).unwrap();
+        let imported = import(&[conf], &bases, "Game1", None);
+        assert_ne!(imported.drives[0].path, zip);
+        fs::rename(&zip, root.join("eXoWin3x/Other (1993).zip")).unwrap();
+        let imported = import(&[conf], &bases, "Game1", None);
+        assert!(!imported.drives[0].path.starts_with(root.join("eXoWin3x/Other (1993).zip")));
     }
 
     #[test]

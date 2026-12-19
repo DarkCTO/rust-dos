@@ -3653,7 +3653,15 @@ above 64 KB anyway). A value rust-dos can't have, such as a Sound Blaster
 on IRQ 4, is left out for the default. A configuration that mounts no C:
 gets its own folder as C:, and paths it doesn't find from its folder are
 looked for in the folders up to four levels above, as collections such as
-eXoDOS run DOSBox from their root.
+eXoDOS run DOSBox from their root. A game such a collection keeps zipped
+until it is installed runs from its zip as it is, its changes in the
+saves folder: where the game's folder the configuration names
+(`eXoWin3x\Xplora1`) isn't there, the zip in the collection named as the
+batch file in the folder of that name in its `!` folder
+(`eXoWin3x\!win3x\Xplora1\Xplora 1 - Peter Gabriel's Secret World
+(1993).bat`) is, when all its files are in that folder. Importing
+`eXoWin3x\!win3x\Xplora1\dosbox.conf` so changes nothing in the
+collection.
 [Packages](GAME-PACKAGES.md#packages-made-for-dosbox) made for DOSBox are
 imported the same way. A GOG install whose launcher starts a Windows
 program instead of DOSBox becomes a profile for the [built-in

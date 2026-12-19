@@ -1295,7 +1295,7 @@ pub fn is_exo_dosbox(dir: &Path) -> bool {
 }
 
 /// The names of the batch files in `dir`, without `.bat`.
-fn bat_stems(dir: &Path) -> std::io::Result<Vec<String>> {
+pub(crate) fn bat_stems(dir: &Path) -> std::io::Result<Vec<String>> {
     Ok(std::fs::read_dir(dir)?
         .flatten()
         .map(|e| e.path())
@@ -1307,7 +1307,7 @@ fn bat_stems(dir: &Path) -> std::io::Result<Vec<String>> {
 /// The collection's batch file that starts the game whose folder holds
 /// `stems` (without `.bat`): the one named `Name (Year)`, else the only
 /// one but `install`.
-fn exo_bat_stem(mut stems: Vec<String>) -> Option<String> {
+pub(crate) fn exo_bat_stem(mut stems: Vec<String>) -> Option<String> {
     stems.retain(|s| !s.eq_ignore_ascii_case("install"));
     stems.sort();
     match stems.iter().find(|s| name_and_year(s).1.is_some()) {
