@@ -387,8 +387,11 @@ fn dos_drive_number(cpu: &Cpu, code: u8) -> u8 {
 /// INT 21h AX=440Dh, generic IOCTL for block devices: BL = drive (0 =
 /// default), CX = category and function, DS:DX -> parameter block. Get
 /// Device Parameters (0860h) and Get Media ID (0866h) are how programs tell
-/// floppies from hard disks; the other functions succeed without doing
-/// anything. CD-ROMs are redirector drives, which have no block device.
+/// floppies from hard disks; the other functions MS-DOS and Windows 9x
+/// have succeed without doing anything. A function neither has fails with
+/// error 1, as in MS-DOS and DOSBox: Xplora 1 treats a drive that answers
+/// 0873h as no drive at all, and then can't find its CD. CD-ROMs are
+/// redirector drives, which have no block device.
 fn generic_block_ioctl(cpu: &mut Cpu) {
     let drive = dos_drive_number(cpu, cpu.get_reg8(Register::BL));
     let (kind, layout) = match (cpu.bus.disk.drive_kind(drive), cpu.bus.disk.layout(drive)) {
@@ -396,6 +399,9 @@ fn generic_block_ioctl(cpu: &mut Cpu) {
         (Some(kind), Some(layout)) => (kind, layout),
         _ => return set_result(cpu, Err(0x0F)), // invalid drive
     };
+    if !known_block_ioctl(cpu.cx()) {
+        return set_result(cpu, Err(0x01)); // invalid function
+    }
     let block = cpu.get_physical_addr(cpu.ds(), cpu.dx()) as u32;
     match cpu.cx() {
         0x0860 => {
@@ -445,6 +451,16 @@ fn generic_block_ioctl(cpu: &mut Cpu) {
         _ => {}
     }
     set_result(cpu, Ok(0));
+}
+
+/// Whether CX (category 08h, or 48h for FAT32, and the function) names a
+/// generic IOCTL that MS-DOS or Windows 9x has: set and get device
+/// parameters, track reads, writes, formats and verifies, media IDs, access
+/// flags, media sensing, and Windows 9x's volume locks and their queries.
+fn known_block_ioctl(cx: u16) -> bool {
+    let [function, category] = cx.to_le_bytes();
+    matches!(category, 0x08 | 0x48)
+        && matches!(function, 0x40..=0x42 | 0x46 | 0x47 | 0x4A | 0x4B | 0x60..=0x62 | 0x66..=0x68 | 0x6A..=0x72)
 }
 
 /// Disk access through an open file: `bytes` moved (`data` tells a read
