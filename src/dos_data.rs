@@ -581,7 +581,7 @@ pub fn load_process_state(cpu: &mut Cpu) {
         _ => sda,
     };
     (cpu.bus.dta_segment, cpu.bus.dta_offset) = state.dta;
-    cpu.bus.disk.set_current_drive(state.drive);
+    cpu.bus.disk.select_dos_drive(state.drive);
     cpu.current_psp = state.psp;
     cpu.last_child_exit = state.returned;
     cpu.last_dos_error = state.error;

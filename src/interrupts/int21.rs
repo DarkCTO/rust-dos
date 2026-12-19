@@ -881,8 +881,8 @@ pub(super) fn dispatch(cpu: &mut Cpu, ah: u8) {
         // AH = 0Eh: Select Default Drive
         0x0E => {
             let drive = cpu.get_dl();
-            // set_current_drive returns total logical drives (26)
-            let logical_drives = cpu.bus.disk.set_current_drive(drive);
+            // AL: the number of drive letters, LASTDRIVE (26)
+            let logical_drives = cpu.bus.disk.select_dos_drive(drive);
             cpu.set_reg8(Register::AL, logical_drives);
         }
 
