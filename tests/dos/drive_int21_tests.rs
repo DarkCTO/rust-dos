@@ -126,6 +126,31 @@ fn drive_selection_and_per_drive_directories() {
 }
 
 #[test]
+fn the_floppy_drives_can_be_selected_without_a_disk() {
+    // The BIOS reports two floppy drives, so A: and B: are DOS drives
+    // with nothing in them, as in DOSBox: programs that list drives by
+    // selecting each one find them. Reading them finds no drive.
+    let base = scratch("floppies", &["c"]);
+    let mut cpu = Cpu::new(base.join("c"));
+    for drive in [0, 1] {
+        cpu.set_reg8(Register::DL, drive);
+        int21(&mut cpu, 0x0E);
+        assert_eq!(cpu.get_reg8(Register::AL), 26);
+        int21(&mut cpu, 0x19);
+        assert_eq!(cpu.get_reg8(Register::AL), drive);
+        assert_eq!(get_cwd(&mut cpu, 0), None);
+        assert_eq!(cpu.ax(), 0x0F);
+    }
+    cpu.set_reg8(Register::DL, 4); // E: isn't there
+    int21(&mut cpu, 0x0E);
+    int21(&mut cpu, 0x19);
+    assert_eq!(cpu.get_reg8(Register::AL), 1);
+    cpu.set_reg8(Register::DL, 2);
+    int21(&mut cpu, 0x0E);
+    assert_eq!(get_cwd(&mut cpu, 0).as_deref(), Some(""));
+}
+
+#[test]
 fn free_space_allocation_info_and_dpb() {
     let base = scratch("space", &["c", "a", "cd"]);
     let mut cpu = Cpu::new(base.join("c"));

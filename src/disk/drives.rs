@@ -628,6 +628,19 @@ impl DiskController {
         LASTDRIVE
     }
 
+    /// INT 21h AH=0Eh: make `drive` current, as `set_current_drive` does,
+    /// and A: or B: also without a disk. The BIOS reports two floppy
+    /// drives, so DOS has both letters whatever is in them, as DOSBox does:
+    /// AH=19h then names the drive, and what reads it finds nothing there.
+    /// Programs that list drives this way show a: and b:, and some count
+    /// on them: Xplora 1 skips the first two drives of its list.
+    pub fn select_dos_drive(&mut self, drive: u8) -> u8 {
+        if drive < 2 {
+            self.current_drive = drive;
+        }
+        self.set_current_drive(drive)
+    }
+
     pub fn get_current_drive(&self) -> u8 {
         self.current_drive
     }
