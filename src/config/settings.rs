@@ -86,6 +86,9 @@ pub struct Settings {
     /// The FPU adds and subtracts as the host does (`fpu=fast`): faster,
     /// not exact (`Cpu::fpu_fast`).
     pub fpu_fast: bool,
+    /// Data segments loaded in protected mode keep their limits
+    /// (`segment_limits`, `Cpu::segment_limits`); off as in DOSBox.
+    pub segment_limits: bool,
     /// RAM in MB as `memsize` sets it, or None while it isn't set: the
     /// machine then has what `default_memsize` gives its CPU and display
     /// adapter. `memory_mb` is the size either way.
@@ -246,6 +249,7 @@ impl Default for Settings {
             cpu: None,
             core: CoreMode::Auto,
             fpu_fast: false,
+            segment_limits: true,
             memsize: None,
             ems: true,
             umb: true,
@@ -420,6 +424,7 @@ impl Settings {
             cpu: config.cpu,
             core: config.core.unwrap_or(default.core),
             fpu_fast: config.fpu_fast.unwrap_or(default.fpu_fast),
+            segment_limits: config.segment_limits.unwrap_or(default.segment_limits),
             memsize: config
                 .memsize
                 .map(|mb| mb.min(config.cpu_model().max_memsize())),
@@ -699,6 +704,7 @@ pub(super) fn entries(settings: &Settings, home: Option<&Path>) -> Vec<(Section,
         ),
         (Emulator, "core", Some(settings.core.name().to_string())),
         (Emulator, "fpu", Some(if settings.fpu_fast { "fast" } else { "exact" }.to_string())),
+        (Emulator, "segment_limits", yes_no(settings.segment_limits)),
         (Emulator, "memsize", settings.memsize.map(|mb| mb.to_string())),
         (Emulator, "ems", yes_no(settings.ems)),
         (Emulator, "umb", yes_no(settings.umb)),

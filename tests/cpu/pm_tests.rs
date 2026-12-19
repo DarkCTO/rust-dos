@@ -53,6 +53,25 @@ fn access_past_a_segment_limit_raises_gp() {
 }
 
 #[test]
+fn without_segment_limits_data_accesses_run_past_the_limit_as_in_dosbox() {
+    let mut rig = Rig::new();
+    rig.record(GP);
+    rig.cpu.set_segment_limits(false);
+    rig.set_gdt(FREE, seg_desc(DATA, 0xFFF, DATA_R0, 0x4));
+    rig.run(|a| {
+        a.mov(ax, FREE as u32)?;
+        a.mov(ds, ax)?;
+        a.mov(dword_ptr(0x1000), 0x1234_5678u32)?; // past the limit
+        a.mov(ecx, dword_ptr(0x1000))?;
+        a.lsl(ebx, eax)?;
+        a.hlt()
+    });
+    assert_eq!(rig.read32(DATA + 0x1000), 0x1234_5678);
+    assert_eq!(rig.cpu.ecx(), 0x1234_5678);
+    assert_eq!(rig.cpu.ebx(), 0xFFF, "LSL still gives the limit");
+}
+
+#[test]
 fn null_selector_loads_but_faults_on_use() {
     let mut rig = Rig::new();
     rig.record(GP);

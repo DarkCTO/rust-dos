@@ -44,12 +44,14 @@ pub const TOKEN_VARIABLE: &str = "RUST_DOS_ALMANAC_TOKEN";
 /// with only one of OpenGL and software, how CD drives read the first
 /// pregap (`cd_pregap`), as some games run with only one of the two, and
 /// how fast they read (`cd_speed`), for games that pace themselves by
-/// their reads.
-pub const KEYS: [(&str, &str); 45] = [
+/// their reads, and whether data segments keep their limits
+/// (`segment_limits`), which some Windows games need off.
+pub const KEYS: [(&str, &str); 46] = [
     ("emulator", "machine"),
     ("emulator", "cpu"),
     ("emulator", "core"),
     ("emulator", "fpu"),
+    ("emulator", "segment_limits"),
     ("emulator", "cycles"),
     ("emulator", "memsize"),
     ("emulator", "ems"),

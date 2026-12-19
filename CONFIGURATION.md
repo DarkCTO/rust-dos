@@ -2059,6 +2059,18 @@ order.
   program that sets it to 53 bits, as Win32 programs built with MSVC do,
   gets close to what a 387 gives). Loads, stores, integer conversions,
   compares and FRNDINT use all 80 bits.
+* `segment_limits=true` (the default) has the data segments that
+  protected-mode programs load keep their limits, as on a real CPU: an
+  access past a segment's end raises a general protection fault, which
+  Windows 3.x shows as "An error has occurred in your application".
+  `false` lets accesses run past the end of an expand-up data segment, up
+  to 4 GB from its base, as DOSBox does, which checks no segment limits.
+  Some Windows 3.x games read or write a few bytes past a buffer and were
+  only ever played in DOSBox, which never shows the bug: Quantum Gate's
+  sprite code writes 12 bytes past a 128-byte buffer at start. Stack
+  segments, code fetches and expand-down segments keep their checks, and
+  LSL still reports the real limit. A game's DOSBox configuration can set
+  it in `[rust-dos]`.
 * `idle_skip=true` (the default) lets the emulator skip the passes of a
   program's busy-wait loops up to the next timer event, and sleep
   instead of running them: a program polling the keyboard through the

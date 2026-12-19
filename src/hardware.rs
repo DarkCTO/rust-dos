@@ -196,6 +196,7 @@ pub fn apply_running(cpu: &mut Cpu, new: &Settings, old: &Settings) {
         cpu.core = new.core;
     }
     cpu.set_fpu_fast(new.fpu_fast);
+    cpu.set_segment_limits(new.segment_limits);
     cpu.bus.observe.enabled = new.idle_skip;
     cpu.bus.idle_hint = new.idle_hint;
     cpu.bus.game_fixes = new.game_fixes;
@@ -261,6 +262,7 @@ pub fn configure(cpu: &mut Cpu, settings: &Settings, host_layout: &'static crate
     cpu.core = settings.core;
     cpu.post_mode = settings.post;
     cpu.set_fpu_fast(settings.fpu_fast);
+    cpu.set_segment_limits(settings.segment_limits);
     cpu.bus.observe.enabled = settings.idle_skip;
     cpu.bus.idle_hint = settings.idle_hint;
     cpu.bus.game_fixes = settings.game_fixes;

@@ -279,6 +279,9 @@ pub struct Config {
     pub core: Option<CoreMode>,
     /// The FPU's adds and subtracts on doubles (`fpu=fast`), not exact.
     pub fpu_fast: Option<bool>,
+    /// Data segments in protected mode keep their limits
+    /// (`segment_limits`).
+    pub segment_limits: Option<bool>,
     /// RAM in MB (`memsize`).
     pub memsize: Option<usize>,
     /// Expanded memory (`ems`).

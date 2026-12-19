@@ -72,7 +72,7 @@ crate::state_fields!(Cpu {
     // lack.
     sysenter, sse, k6, os_idles, rc_resume, ansi,
     // Set from the configuration, which a state carries in its header.
-    model, core, string_bulk, fpu_fast,
+    model, core, string_bulk, fpu_fast, segment_limits,
     // Caches, emptied after a load, and what their decodes note.
     tlb, decode_cache, dynrec, seg_loads, code386,
     // The host's: the lines typed at the prompt stay the user's, and the
