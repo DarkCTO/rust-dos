@@ -2200,10 +2200,18 @@ impl Cpu {
     /// running when a batch line starts it, else (and with `call`) before
     /// the batch lines waiting. Returns false if it can't be read.
     pub fn start_batch_file(&mut self, filename: &str, name: &str, args: &str, call: bool) -> bool {
-        let Some(bytes) = self.read_program_file(filename) else {
+        let Some(mut bytes) = self.read_program_file(filename) else {
             return false;
         };
         self.bus.log_string(&format!("[BATCH] Starting {} ({} bytes)", filename, bytes.len()));
+        // A batch file is read as DOS reads a file a fix of
+        // `game_fixes::Kind::Read` is for.
+        if self.bus.game_fixes
+            && let Some(fix) = crate::game_fixes::read_fix(filename, &bytes).filter(|&fix| self.bus.game_fix_enabled(fix))
+        {
+            self.bus.log_string(&format!("[game fix] {}: {} ({}): {} patched as it runs", fix.name, fix.game, fix.reason, filename));
+            crate::game_fixes::patch_read(fix, 0, bytes.to_mut());
+        }
         self.batch.start_file(name, &bytes, args, call);
         true
     }
