@@ -184,7 +184,7 @@ impl Bus {
     }
 
     /// A booted system reads its disk images through the fixes of
-    /// `game_fixes::Kind::DiskImage` that are for them and enabled, and
+    /// `game_fixes::Kind::DiskImageAtRead` that are for them and enabled, and
     /// the others as they are.
     pub fn attach_disk_image_fixes(&mut self) {
         for drive in 0..crate::disk::DRIVE_SLOTS {
