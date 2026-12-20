@@ -12,10 +12,9 @@
 //! `File` DOS reads, the program's `Shims`, `Skip` for a program not
 //! run, or a `DosboxCommand` or `DosboxSetting` of a game's DOSBox
 //! configuration), then when (`AtLoad`, `AtRead`, `AtExec`,
-//! `AtSoundReset`, `AfterDecrypt`, or `AtImport`, as the configuration is
-//! imported). [`Kind::Shims`] alone
-//! has no when: a program has its shims for as long as it runs. A new kind
-//! follows the same pattern.
+//! `AtSoundReset`, `AfterDecrypt`, or `AtImport`, as the configuration
+//! is imported). [`Kind::Shims`] alone has no when: a program has its
+//! shims for as long as it runs. A new kind follows the same pattern.
 //!
 //! - [`Kind::MemoryAtSoundReset`]: code bytes in conventional memory,
 //!   patched in place. The check runs when a program starts a reset of
