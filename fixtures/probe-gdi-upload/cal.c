@@ -439,9 +439,14 @@ static void encoded(HDC dc, const char *name, unsigned width, unsigned height, u
 /* A game-like loop, to compare machines in the terms of rust-dos's
    cycles (instructions a ms): 16.16 fixed-point vertices turned by a
    sine table, a perspective divide, a store, and a float multiply every
-   8 vertices. Passes a ms, each of 64 vertices. */
+   8 vertices (Win32 only: Open Watcom 2.0's beta makes a Win16 program
+   that uses floating point import WIN87EM, and neither Windows 98 SE
+   nor Windows for Workgroups 3.11 starts it). Passes a ms, each of 64
+   vertices. */
 static volatile long sink;
+#ifdef _WIN32
 static volatile float fsink;
+#endif
 static long sines[256];
 static long out_xy[128];
 static void bench(void)
@@ -449,7 +454,9 @@ static void bench(void)
     long x, y, z, rx, rz, sx;
     unsigned k, a = 0;
     unsigned long passes = 0;
+#ifdef _WIN32
     float f = 1.0f;
+#endif
     DWORD start, elapsed;
     char line[100];
     for (k = 0; k < 256; ++k)
@@ -465,15 +472,19 @@ static void bench(void)
             sx = rx / ((rz >> 8) | 1);
             out_xy[(k * 2) & 127] = sx;
             out_xy[(k * 2 + 1) & 127] = y / ((rz >> 8) | 1);
+#ifdef _WIN32
             if ((k & 7) == 0)
                 f *= 1.0001f;
+#endif
         }
         ++a;
         ++passes;
         elapsed = timeGetTime() - start;
     } while (elapsed < 2000);
     sink = out_xy[a & 127];
+#ifdef _WIN32
     fsink = f;
+#endif
     sprintf(line, "bench passes=%lu ms=%lu\r\n", passes, elapsed);
     say(line);
 }
@@ -482,6 +493,130 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     return DefWindowProc(w, m, wp, lp);
 }
+
+#if defined(WIN31_GAPS) || defined(WIN31_MORE)
+/* Making a bitmap and deleting it, for half a second, twice: with
+   `kind` 0 CreateCompatibleBitmap on `dc`, 1 CreateDIBitmap without
+   CBM_INIT of the DIB in `dib` (its header's size), 2
+   CreateCompatibleBitmap and SetDIBits of the DIB, as NFL Football
+   does each frame, 3 CreateBitmap of 1 bit a pixel. */
+static void timed_make(const char *name, HDC dc, unsigned w, unsigned h, int kind)
+{
+    DWORD start, elapsed;
+    unsigned long calls;
+    unsigned rep;
+    int ok = 0;
+    char line[200];
+    for (rep = 0; rep < 2; ++rep) {
+        pump();
+        calls = 0;
+        start = timeGetTime();
+        do {
+            HBITMAP b;
+            if (kind == 1)
+                b = CreateDIBitmap(dc, &dib.header, 0, NULL, (BITMAPINFO FAR *)&dib,
+                                   DIB_RGB_COLORS);
+            else if (kind == 3)
+                b = CreateBitmap(w, h, 1, 1, NULL);
+            else
+                b = CreateCompatibleBitmap(dc, w, h);
+            ok = b != 0;
+            if (b && kind == 2)
+                ok = SetDIBits(dc, b, 0, h, (void HUGEP *)bits, (BITMAPINFO FAR *)&dib,
+                               DIB_RGB_COLORS);
+            if (b)
+                DeleteObject(b);
+            ++calls;
+            elapsed = timeGetTime() - start;
+        } while (elapsed < TARGET_MS && calls < 20000L);
+        sprintf(line, "%s rep=%u calls=%lu ms=%lu ns_per_call=%lu returned=%d\r\n", name,
+                rep, calls, elapsed, elapsed * 1000000UL / calls, ok);
+        say(line);
+    }
+}
+#endif
+
+#ifdef WIN31_MORE
+/* A SetDIBitsToDevice (`stretch` 0) or StretchDIBits (1) of the DIB in
+   `dib` into `dc`, for half a second, twice: `dw` x `dh` pixels drawn
+   at 0,0 from the DIB's `sw` x `sh` at `sx`,`sy` (StretchDIBits) or
+   from its `sx`,`sy` (SetDIBitsToDevice, whose bits from `offset` hold
+   the scan lines `start` to `start + lines`). */
+struct draw {
+    int stretch;
+    int dw, dh, sx, sy, sw, sh;
+    UINT start, lines;
+    DWORD offset;
+};
+
+static void timed_draw(const char *name, HDC dc, const struct draw *d)
+{
+    DWORD start, elapsed;
+    unsigned long calls;
+    unsigned rep;
+    int result = 0;
+    char line[200];
+    int flip = toggle && d->offset == 0 && dib.header.biCompression == BI_RLE8;
+    for (rep = 0; rep < 2; ++rep) {
+        pump();
+        calls = 0;
+        start = timeGetTime();
+        do {
+            unsigned k;
+            for (k = 0; k < 4; ++k) {
+                if (flip)
+                    bits[1] = (BYTE)(bits[1] ^ 1);
+                if (d->stretch)
+                    result = StretchDIBits(dc, 0, 0, d->dw, d->dh, d->sx, d->sy, d->sw, d->sh,
+                                           (void HUGEP *)bits, (BITMAPINFO FAR *)&dib,
+                                           DIB_RGB_COLORS, SRCCOPY);
+                else
+                    result = SetDIBitsToDevice(dc, 0, 0, d->dw, d->dh, d->sx, d->sy, d->start,
+                                               d->lines, (void HUGEP *)(bits + d->offset),
+                                               (BITMAPINFO FAR *)&dib, DIB_RGB_COLORS);
+                ++calls;
+            }
+            elapsed = timeGetTime() - start;
+        } while (elapsed < TARGET_MS && calls < 20000L);
+        sprintf(line, "%s rep=%u calls=%lu ms=%lu ns_per_call=%lu returned=%d\r\n", name,
+                rep, calls, elapsed, elapsed * 1000000UL / calls, result);
+        say(line);
+    }
+}
+
+/* The whole DIB, 1:1. */
+static struct draw whole(int stretch)
+{
+    struct draw d;
+    d.stretch = stretch;
+    d.dw = d.sw = (int)dib.header.biWidth;
+    d.dh = d.sh = (int)dib.header.biHeight;
+    d.sx = d.sy = 0;
+    d.start = 0;
+    d.lines = (UINT)dib.header.biHeight;
+    d.offset = 0;
+    return d;
+}
+
+/* Fills `dib` and `bits` with a picture of `kind` (0 uncompressed, 1
+   RLE8 of 28 runs a line or 1 if narrower, 2 RLE4 the same) of `bpp`
+   bits and the colour table of 2, 16 or 256 entries that goes with it. */
+static void picture(int kind, unsigned w, unsigned h, unsigned bpp)
+{
+    unsigned runs = w < 28 ? 1 : 28;
+    make_table(kind == 1 ? 256 : kind == 2 ? 16 : 1u << bpp);
+    if (kind == 1) {
+        header(w, h, 8, BI_RLE8);
+        dib.header.biSizeImage = rle8(w, h, h, ENCODED, runs, 256);
+    } else if (kind == 2) {
+        header(w, h, 4, BI_RLE4);
+        dib.header.biSizeImage = rle4(w, h, runs);
+    } else {
+        header(w, h, bpp, BI_RGB);
+        dib.header.biSizeImage = raw(w, h, bpp);
+    }
+}
+#endif
 
 static HPALETTE make_palette(int same)
 {
@@ -787,6 +922,491 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR cmd, int show)
                 }
             }
         }
+    }
+#elif defined(WIN31_GAPS)
+    /* What the default build leaves open about Windows 3.1's costs
+       (#4730), on the same RLE8 stream: a palette selected in the
+       window's DC and in a memory DC but not realized, then realized;
+       CreateDIBitmap on a memory DC that makes monochrome bitmaps; and
+       SetDIBitsToDevice and StretchDIBits into a monochrome bitmap and,
+       at two sizes, into the window and a bitmap of the screen's
+       format; and making bitmaps of several sizes. The palette cases
+       come first, before anything realizes a palette. */
+    {
+        HDC memdc, mono_dc = CreateCompatibleDC(screen);
+        HGDIOBJ held;
+        static const unsigned sizes[2][2] = {{192, 96}, {W, H}};
+        static const char *const pals[2] = {"same", "other"};
+        unsigned p, z;
+        make_table(256);
+        game_palette = make_palette(1);
+        other_palette = make_palette(0);
+        header(W, H, 8, BI_RLE8);
+        dib.header.biSizeImage = rle8(W, H, H, ENCODED, 28, 256);
+        r = base(wdc);
+        timed("unrealized_window_default", &r);
+        /* A memory DC of the screen's format: one holding a bitmap of
+           it, so that CreateCompatibleBitmap on it makes the same. */
+        memdc = CreateCompatibleDC(screen);
+        held = SelectObject(memdc, CreateCompatibleBitmap(screen, W, H));
+        for (p = 0; p < 2; ++p) {
+            HPALETTE pal = p ? other_palette : game_palette;
+            char name[60];
+            oldpal = SelectPalette(wdc, pal, FALSE);
+            r = base(wdc);
+            sprintf(name, "unrealized_window_%s", pals[p]);
+            timed(name, &r);
+            r.call = CREATE_INIT;
+            sprintf(name, "unrealized_window_%s_create_init", pals[p]);
+            timed(name, &r);
+            r.call = CREATE_EMPTY;
+            sprintf(name, "unrealized_window_%s_create_empty", pals[p]);
+            timed(name, &r);
+            r.call = TO_WINDOW;
+            sprintf(name, "unrealized_window_%s_to_window", pals[p]);
+            timed(name, &r);
+            SelectPalette(wdc, oldpal, FALSE);
+            /* The memory DC with the palette. */
+            oldpal = SelectPalette(memdc, pal, FALSE);
+            r = base(memdc);
+            sprintf(name, "unrealized_memdc_%s", pals[p]);
+            timed(name, &r);
+            sprintf(line, "realized_memdc=%u\r\n", RealizePalette(memdc));
+            say(line);
+            sprintf(name, "realized_memdc_%s", pals[p]);
+            timed(name, &r);
+            SelectPalette(memdc, oldpal, FALSE);
+        }
+        /* The window's DC with the palette realized, as the default
+           build's dc_window_same_palette and dc_window_other_palette,
+           for comparison in the same run. */
+        for (p = 0; p < 2; ++p) {
+            char name[60];
+            oldpal = SelectPalette(wdc, p ? other_palette : game_palette, FALSE);
+            sprintf(line, "realized=%u\r\n", RealizePalette(wdc));
+            say(line);
+            r = base(wdc);
+            sprintf(name, "realized_window_%s", pals[p]);
+            timed(name, &r);
+            r.call = CREATE_EMPTY;
+            sprintf(name, "realized_window_%s_create_empty", pals[p]);
+            timed(name, &r);
+            SelectPalette(wdc, oldpal, FALSE);
+            RealizePalette(wdc);
+        }
+        DeleteObject(SelectObject(memdc, held));
+        DeleteDC(memdc);
+
+        /* Monochrome: CreateDIBitmap on a memory DC with its 1x1
+           monochrome bitmap, and SetDIBitsToDevice and StretchDIBits
+           into a memory DC holding a monochrome bitmap. */
+        r = base(mono_dc);
+        r.call = CREATE_INIT;
+        timed("mono_dc_create_init_rle8", &r);
+        r.call = CREATE_EMPTY;
+        timed("mono_dc_create_empty_rle8", &r);
+        r = base(screen);
+        r.target = 1;
+        r.tbpp = 1;
+        r.call = SET;
+        timed("mono_set_rle8", &r);
+        r.call = TO_DEVICE;
+        timed("mono_to_device_rle8", &r);
+        r.call = STRETCH;
+        timed("mono_stretch_rle8", &r);
+        header(W, H, 8, BI_RGB);
+        dib.header.biSizeImage = raw(W, H, 8);
+        r.call = SET;
+        timed("mono_set_rgb8", &r);
+        r.call = TO_DEVICE;
+        timed("mono_to_device_rgb8", &r);
+        r.call = STRETCH;
+        timed("mono_stretch_rgb8", &r);
+        DeleteDC(mono_dc);
+
+        /* The window and a bitmap of the screen's format, at two
+           sizes, for each call's cost a pixel. */
+        for (z = 0; z < 2; ++z) {
+            char name[60];
+            unsigned w = sizes[z][0], h = sizes[z][1];
+            header(w, h, 8, BI_RLE8);
+            dib.header.biSizeImage = rle8(w, h, h, ENCODED, 28, 256);
+            r = base(screen);
+            r.bw = w;
+            r.bh = r.lines = h;
+            sprintf(name, "set_%ux%u", w, h);
+            timed(name, &r);
+            r.call = STRETCH;
+            sprintf(name, "stretch_%ux%u", w, h);
+            timed(name, &r);
+            r.call = TO_DEVICE;
+            sprintf(name, "to_device_%ux%u", w, h);
+            timed(name, &r);
+            r.dc = wdc;
+            r.call = TO_WINDOW;
+            sprintf(name, "to_window_%ux%u", w, h);
+            timed(name, &r);
+            r.call = STRETCH_WINDOW;
+            sprintf(name, "stretch_window_%ux%u", w, h);
+            timed(name, &r);
+        }
+
+        /* Making bitmaps: of 1x1, 192x96, 256x255 (65,280 bytes at 8
+           bits), 256x257 (65,792) and 416x158 (65,728), compatible
+           with the screen, from a DIB without bits (its table of 256
+           and of 2 colours), monochrome, and compatible with SetDIBits
+           of RLE8 codes after it. */
+        {
+            static const unsigned made[5][2] = {
+                {1, 1}, {192, 96}, {256, 255}, {256, 257}, {W, H}};
+            for (z = 0; z < 5; ++z) {
+                char name[60];
+                unsigned w = made[z][0], h = made[z][1];
+                sprintf(name, "make_compatible_%ux%u", w, h);
+                timed_make(name, screen, w, h, 0);
+                sprintf(name, "make_mono_%ux%u", w, h);
+                timed_make(name, screen, w, h, 3);
+                make_table(256);
+                header(w, h, 8, BI_RLE8);
+                dib.header.biSizeImage = rle8(w, h, h, ENCODED, w < 28 ? 1 : 28, 256);
+                sprintf(name, "make_dib_empty_%ux%u", w, h);
+                timed_make(name, screen, w, h, 1);
+                sprintf(name, "make_compatible_set_%ux%u", w, h);
+                timed_make(name, screen, w, h, 2);
+                make_table(2);
+                header(w, h, 8, BI_RLE8);
+                dib.header.biSizeImage = rle8(w, h, h, ENCODED, w < 28 ? 1 : 28, 2);
+                sprintf(name, "make_dib_empty_table2_%ux%u", w, h);
+                timed_make(name, screen, w, h, 1);
+            }
+        }
+        make_table(256);
+        header(W, H, 8, BI_RLE8);
+        dib.header.biSizeImage = rle8(W, H, H, ENCODED, 28, 256);
+    }
+#elif defined(WIN31_MORE)
+    /* What CALW16 left open about Windows 3.1's costs (#4741), each
+       call into a bitmap of the screen's format or the window unless
+       it says otherwise: SetDIBits of uncompressed bits at several
+       sizes; RLE codes from a scan line past 0; RLE8 into new bitmaps
+       and used ones; SetDIBitsToDevice and StretchDIBits of
+       uncompressed and RLE4 pictures, of parts of a picture and in
+       bands; StretchDIBits that scales, and through a palette selected
+       in the DC; and SetDIBits into a monochrome bitmap. */
+    {
+        static const unsigned sizes[6][2] = {{1, 1},  {16, 16},   {192, 96},
+                                             {W, H},  {16, 256},  {128, 128}};
+        static const unsigned made[5][2] = {{1, 1}, {192, 96}, {256, 255}, {256, 257}, {W, H}};
+        static const unsigned depths[3] = {1, 4, 8};
+        static const char *const kinds[3] = {"rgb", "rle8", "rle4"};
+        static const struct { UINT start, lines; } ranges[5] = {
+            {0, H}, {0, H / 2}, {H / 2, H / 2}, {H - 8, 8}, {0, 8}};
+        HDC memdc = CreateCompatibleDC(screen);
+        HGDIOBJ held = SelectObject(memdc, CreateCompatibleBitmap(screen, W, H));
+        struct draw d;
+        unsigned z, b, k, g, p;
+        char name[60];
+        i = 0;
+        (void)i;
+#ifdef STRETCHES
+        {
+        /* CALU16: what CALV16's cases raised. Parts of RLE8 and RLE4
+           codes of 416x158, 16x16 at three heights and 416x16, by each
+           call that draws; and StretchDIBits that scales by other
+           factors, each against SetDIBits of its source, and through a
+           palette of the table's colours; and uncompressed bits into a
+           monochrome bitmap at more sizes. Making a 416x158 bitmap first
+           and last shows whether the run took the step (#4731). */
+        static const int heights[3] = {0, 64, 142};
+        static const unsigned scales[5][4] = {
+            {96, 48, 192, 96}, {104, 40, 416, 160}, {W, H, W, H / 2},
+            {W / 2, H, W, H}, {W, H / 2, W, H}};
+        (void)made;
+        (void)ranges;
+        (void)other_palette;
+        b = 0;
+        (void)b;
+        timed_make("make_compatible_416x158", screen, W, H, 0);
+        for (k = 1; k < 3; ++k) {
+            picture((int)k, W, H, 8);
+            for (g = 0; g < 4; ++g) {
+                static const char *const calls[3] = {"to_window", "stretch_window", "stretch"};
+                for (p = 0; p < 3; ++p) {
+                    d = whole(p > 0);
+                    d.dw = d.sw = g < 3 ? 16 : W;
+                    d.dh = d.sh = 16;
+                    d.sx = g < 3 ? 200 : 0;
+                    d.sy = heights[g < 3 ? g : 1];
+                    sprintf(name, "%s_part_%s_%dx16_at_%d", kinds[k], calls[p], d.dw, d.sy);
+                    timed_draw(name, p == 2 ? memdc : wdc, &d);
+                }
+            }
+        }
+        for (k = 0; k < 2; ++k) {
+            const char *kind = k ? "rle8" : "rgb8";
+            for (z = 0; z < 5; ++z) {
+                unsigned w = scales[z][0], h = scales[z][1];
+                picture((int)k, w, h, 8);
+                r = base(screen);
+                r.bw = w;
+                r.bh = r.lines = h;
+                sprintf(name, "%s_scale_set_%ux%u", kind, w, h);
+                timed(name, &r);
+                for (p = 0; p < 2; ++p) {
+                    HDC to = p ? memdc : wdc;
+                    const char *where = p ? "stretch" : "stretch_window";
+                    d = whole(1);
+                    sprintf(name, "%s_scale_%s_%ux%u", kind, where, w, h);
+                    timed_draw(name, to, &d);
+                    d.dw = (int)scales[z][2];
+                    d.dh = (int)scales[z][3];
+                    sprintf(name, "%s_scale_%s_%ux%u_to_%ux%u", kind, where, w, h, d.dw, d.dh);
+                    timed_draw(name, to, &d);
+                }
+            }
+        }
+        picture(1, W / 2, H / 2, 8);
+        game_palette = make_palette(1);
+        oldpal = SelectPalette(wdc, game_palette, FALSE);
+        d = whole(1);
+        timed_draw("rle8_scale_pal_same_stretch_window_208x79", wdc, &d);
+        d.dw = W;
+        d.dh = H;
+        timed_draw("rle8_scale_pal_same_stretch_window_208x79_to_416x158", wdc, &d);
+        SelectPalette(wdc, oldpal, FALSE);
+        DeleteObject(game_palette);
+        /* Uncompressed bits into a monochrome bitmap at CALV16's other
+           sizes. */
+        for (k = 0; k < 3; ++k) {
+            for (z = 1; z < 6; ++z) {
+                unsigned w = sizes[z][0], h = sizes[z][1];
+                if (z == 2 || z == 3)
+                    continue;
+                picture(0, w, h, depths[k]);
+                r = base(screen);
+                r.target = 1;
+                r.tbpp = 1;
+                r.bw = w;
+                r.bh = r.lines = h;
+                sprintf(name, "mono_rgb%u_set_%ux%u", depths[k], w, h);
+                timed(name, &r);
+            }
+        }
+        timed_make("make_compatible_416x158_again", screen, W, H, 0);
+        }
+#else
+
+        /* Uncompressed bits at each size, and RLE8 codes at the sizes
+           CALW16's make_compatible_set_ cases have. */
+        for (b = 0; b < 3; ++b) {
+            for (z = 0; z < 6; ++z) {
+                unsigned w = sizes[z][0], h = sizes[z][1];
+                picture(0, w, h, depths[b]);
+                r = base(screen);
+                r.bw = w;
+                r.bh = r.lines = h;
+                sprintf(name, "rgb%u_set_%ux%u", depths[b], w, h);
+                timed(name, &r);
+            }
+        }
+        for (z = 0; z < 5; ++z) {
+            unsigned w = made[z][0], h = made[z][1];
+            picture(1, w, h, 8);
+            r = base(screen);
+            r.bw = w;
+            r.bh = r.lines = h;
+            sprintf(name, "set_%ux%u", w, h);
+            timed(name, &r);
+            sprintf(name, "make_compatible_%ux%u", w, h);
+            timed_make(name, screen, w, h, 0);
+            sprintf(name, "make_compatible_set_%ux%u", w, h);
+            timed_make(name, screen, w, h, 2);
+        }
+
+        /* RLE8 and RLE4 codes of 416x158 from scan lines past 0, into
+           the bitmap and to the window. */
+        for (k = 1; k < 3; ++k) {
+            picture((int)k, W, H, 8);
+            for (g = 0; g < 5; ++g) {
+                r = base(screen);
+                r.start = ranges[g].start;
+                r.lines = ranges[g].lines;
+                sprintf(name, "%s_set_%u+%u", kinds[k], r.start, r.lines);
+                timed(name, &r);
+                d = whole(0);
+                d.start = ranges[g].start;
+                d.lines = ranges[g].lines;
+                sprintf(name, "%s_to_window_%u+%u", kinds[k], d.start, d.lines);
+                timed_draw(name, wdc, &d);
+            }
+        }
+
+        /* Each call of uncompressed 4- and 8-bit bits and of RLE4 and
+           RLE8 codes at two sizes: SetDIBits, then to the window,
+           StretchDIBits into the memory DC's bitmap and to the window. */
+        for (k = 0; k < 4; ++k) {
+            for (z = 2; z < 4; ++z) {
+                unsigned w = sizes[z][0], h = sizes[z][1];
+                const char *kind = k == 0 ? "rgb4" : k == 1 ? "rgb8" : kinds[k - 1];
+                picture(k < 2 ? 0 : (int)k - 1, w, h, k == 0 ? 4 : 8);
+                r = base(screen);
+                r.bw = w;
+                r.bh = r.lines = h;
+                sprintf(name, "%s_draw_set_%ux%u", kind, w, h);
+                timed(name, &r);
+                d = whole(0);
+                sprintf(name, "%s_to_window_%ux%u", kind, w, h);
+                timed_draw(name, wdc, &d);
+                d = whole(1);
+                sprintf(name, "%s_stretch_%ux%u", kind, w, h);
+                timed_draw(name, memdc, &d);
+                sprintf(name, "%s_stretch_window_%ux%u", kind, w, h);
+                timed_draw(name, wdc, &d);
+            }
+        }
+
+        /* Parts: 16x16 of a 16x256 4-bit DIB, whole, in a band of its
+           16 lines and drawn from the whole DIB; the same of 128x128;
+           and the 16x16 DIB and the 16x256 one whole. */
+        for (b = 4; b <= 8; b += 4) {
+            unsigned stride = (16 * b + 31) / 32 * 4;
+            for (z = 1; z < 6; ++z) {
+                unsigned w = sizes[z][0], h = sizes[z][1];
+                if (z == 2 || z == 3)
+                    continue;
+                picture(0, w, h, b);
+                d = whole(0);
+                sprintf(name, "rgb%u_part_to_window_whole_%ux%u", b, w, h);
+                timed_draw(name, wdc, &d);
+                d = whole(1);
+                sprintf(name, "rgb%u_part_stretch_window_whole_%ux%u", b, w, h);
+                timed_draw(name, wdc, &d);
+                sprintf(name, "rgb%u_part_stretch_whole_%ux%u", b, w, h);
+                timed_draw(name, memdc, &d);
+                if (z == 1)
+                    continue;
+                d = whole(0);
+                d.dw = d.dh = d.sw = d.sh = 16;
+                d.sx = w > 16 ? 64 : 0;
+                d.sy = h > 128 ? 128 : 64;
+                sprintf(name, "rgb%u_part_to_window_16x16_of_%ux%u", b, w, h);
+                timed_draw(name, wdc, &d);
+                d.stretch = 1;
+                sprintf(name, "rgb%u_part_stretch_window_16x16_of_%ux%u", b, w, h);
+                timed_draw(name, wdc, &d);
+                sprintf(name, "rgb%u_part_stretch_16x16_of_%ux%u", b, w, h);
+                timed_draw(name, memdc, &d);
+                if (w != 16)
+                    continue;
+                d = whole(0);
+                d.dw = d.dh = 16;
+                d.sy = 128;
+                d.start = 128;
+                d.lines = 16;
+                d.offset = (DWORD)stride * 128;
+                sprintf(name, "rgb%u_part_to_window_band_16x16_of_%ux%u", b, w, h);
+                timed_draw(name, wdc, &d);
+            }
+        }
+        /* A 16x16 part of RLE8 codes of 416x158. */
+        picture(1, W, H, 8);
+        d = whole(0);
+        d.dw = d.dh = 16;
+        d.sx = 200;
+        d.sy = 64;
+        timed_draw("rle8_part_to_window_16x16_of_416x158", wdc, &d);
+
+        /* StretchDIBits that scales: 208x79 to 416x158 and back, of
+           RLE8 codes and 8-bit bits, to the window and into the memory
+           DC's bitmap, against 1:1 at 208x79. */
+        for (k = 0; k < 2; ++k) {
+            const char *kind = k ? "rle8" : "rgb8";
+            for (z = 0; z < 2; ++z) {
+                unsigned w = z ? W : W / 2, h = z ? H : H / 2;
+                picture((int)k, w, h, 8);
+                r = base(screen);
+                r.bw = w;
+                r.bh = r.lines = h;
+                if (!z) {
+                    sprintf(name, "%s_scale_set_%ux%u", kind, w, h);
+                    timed(name, &r);
+                }
+                for (p = 0; p < 2; ++p) {
+                    HDC to = p ? memdc : wdc;
+                    const char *where = p ? "stretch" : "stretch_window";
+                    d = whole(1);
+                    if (!z) {
+                        sprintf(name, "%s_scale_%s_%ux%u", kind, where, w, h);
+                        timed_draw(name, to, &d);
+                    }
+                    d.dw = z ? W / 2 : W;
+                    d.dh = z ? H / 2 : H;
+                    sprintf(name, "%s_scale_%s_%ux%u_to_%ux%u", kind, where, w, h, d.dw, d.dh);
+                    timed_draw(name, to, &d);
+                }
+            }
+        }
+
+        /* StretchDIBits of RLE8 codes and 8-bit bits of 416x158 through
+           a palette of the table's colours and another, selected in the
+           window's DC and in the memory DC, against SetDIBits through
+           the window's DC. */
+        make_table(256);
+        game_palette = make_palette(1);
+        other_palette = make_palette(0);
+        for (k = 0; k < 2; ++k) {
+            const char *kind = k ? "rle8" : "rgb8";
+            for (p = 0; p < 2; ++p) {
+                HPALETTE pal = p ? other_palette : game_palette;
+                const char *which = p ? "other" : "same";
+                picture((int)k, W, H, 8);
+                oldpal = SelectPalette(wdc, pal, FALSE);
+                r = base(wdc);
+                sprintf(name, "%s_pal_%s_set_window", kind, which);
+                timed(name, &r);
+                d = whole(1);
+                sprintf(name, "%s_pal_%s_stretch_window", kind, which);
+                timed_draw(name, wdc, &d);
+                d = whole(0);
+                sprintf(name, "%s_pal_%s_to_window", kind, which);
+                timed_draw(name, wdc, &d);
+                SelectPalette(wdc, oldpal, FALSE);
+                oldpal = SelectPalette(memdc, pal, FALSE);
+                d = whole(1);
+                sprintf(name, "%s_pal_%s_stretch", kind, which);
+                timed_draw(name, memdc, &d);
+                SelectPalette(memdc, oldpal, FALSE);
+            }
+        }
+#endif
+        DeleteObject(SelectObject(memdc, held));
+        DeleteDC(memdc);
+#ifndef STRETCHES
+
+        /* Into a monochrome bitmap: 1-bit bits of 2 colours, 4- and
+           8-bit bits, RLE8 and RLE4 codes, at three sizes. */
+        for (k = 0; k < 5; ++k) {
+            static const char *const mono[5] = {"rgb1", "rgb4", "rgb8", "rle8", "rle4"};
+            for (z = 0; z < 4; ++z) {
+                unsigned w, h;
+                if (z == 1)
+                    continue;
+                w = sizes[z][0];
+                h = sizes[z][1];
+                picture(k < 3 ? 0 : (int)k - 2, w, h, k == 0 ? 1 : k == 1 ? 4 : 8);
+                r = base(screen);
+                r.target = 1;
+                r.tbpp = 1;
+                r.bw = w;
+                r.bh = r.lines = h;
+                sprintf(name, "mono_%s_set_%ux%u", mono[k], w, h);
+                timed(name, &r);
+            }
+        }
+#endif
+        make_table(256);
+        header(W, H, 8, BI_RLE8);
+        dib.header.biSizeImage = rle8(W, H, H, ENCODED, 28, 256);
     }
 #elif defined(TABLES)
     /* What a DIB section's cost goes by: the entries of the DIB's table
@@ -1143,6 +1763,10 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR cmd, int show)
     r.lines = H - 1;
     timed("scan_start1", &r);
     r.start = 0;
+#ifndef NO_OVERRUN
+    /* More lines than the DIB has, then a bitmap smaller than the DIB,
+       after which Windows for Workgroups 3.11 stopped at 16 and 32 bits
+       a pixel and on the Pentium II (CALS16 leaves them out). */
     r.lines = 0xFFFF;
     timed("scan_lines_ffff", &r);
     r.lines = H + 1;
@@ -1151,6 +1775,9 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR cmd, int show)
     r.bw = 400;
     r.bh = 150;
     timed("bitmap_smaller", &r);
+#else
+    r = base(screen);
+#endif
     r.bw = 640;
     r.bh = 200;
     timed("bitmap_larger", &r);
