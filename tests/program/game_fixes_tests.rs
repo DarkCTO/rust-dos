@@ -78,7 +78,8 @@ fn code(name: &str) -> &'static CodePatch {
         | Kind::Win32Decrypted { .. }
         | Kind::Win32Shims { .. }
         | Kind::Dosbox { .. }
-        | Kind::DiskImage { .. } => {
+        | Kind::DiskImage { .. }
+        | Kind::DosboxSetting { .. } => {
             panic!("{name} isn't a code fix")
         }
     }

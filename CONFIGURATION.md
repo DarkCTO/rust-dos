@@ -2069,9 +2069,12 @@ order.
   only ever played in DOSBox, which never shows the bug: Quantum Gate's
   sprite code writes 12 bytes past a 128-byte buffer at start. Stack
   segments, code fetches and expand-down segments keep their checks, and
-  LSL still reports the real limit. A game imported from its DOSBox
-  configuration gets `false`, as DOSBox runs it, unless the configuration
-  sets it in `[rust-dos]`.
+  LSL still reports the real limit. Only the games that need it get
+  `false`, by a game fix when their DOSBox configuration is imported
+  (below), unless the configuration sets it in `[rust-dos]`: the others
+  keep the real limits, which Windows 3.1 itself counts on, as its KERNEL
+  checks a handle by reading through it and taking the fault as the
+  answer.
 * `idle_skip=true` (the default) lets the emulator skip the passes of a
   program's busy-wait loops up to the next timer event, and sleep
   instead of running them: a program polling the keyboard through the
@@ -4411,10 +4414,13 @@ back as written.
 
 A few are for a game's DOSBox configuration, which a collection may
 ship with a command that fails in DOSBox too, such as one naming a
-program the game hasn't got. Importing the configuration writes the line
-fixed in the profile, and says so; the configuration doesn't change. As
-the profile holds the fixed line, `game_fixes=false` doesn't take it
-back: change the line in the profile instead. A batch file the shell
+program the game hasn't got, or for a game that needs a setting as
+DOSBox has it, such as no segment limits for one that runs past a
+buffer's end, which DOSBox never shows. Importing the configuration
+writes the line fixed, or the setting, in the profile, and says so; the
+configuration doesn't change. As
+the profile holds the fixed line or the setting, `game_fixes=false`
+doesn't take it back: change it in the profile instead. A batch file the shell
 runs is patched as DOS reads a program's file, when it is the one a fix
 is for.
 
@@ -4449,6 +4455,9 @@ is for.
 | `exo-explorers-program` | Explorers of the New World (eXoWin3x) | Nothing starts, in DOSBox too: the configuration runs `XPLNRW`, and the CD's program is `XPLRNW.EXE` | Imports the line with the program's name |
 | `exo-fruit-picker-program` | Fruit-Picker (eXoWin3x) | Nothing starts, in DOSBox too: the configuration runs `FRUIT~1`, and `Fruit-Picker.exe`'s short name is `FRUIT-~1.EXE` | Imports the line with the program's short name |
 | `exo-titanic-cd` | Titanic: A Mysterious Undersea Adventure (eXoWin3x) | The game can't find its CD, in DOSBox too: the configuration mounts the folder `cd\cd` as D:, and the game's CD is the folder `cd` | Imports the MOUNT line with the CD's folder |
+| `exo-quantum-gate-segment-limits` | Quantum Gate (eXoWin3x) | The game stops with a general protection fault as it starts: its sprite code writes 12 bytes past a 128-byte buffer, which DOSBox, checking no segment limits, never shows | Imports the configuration with `segment_limits=false` |
+| `exo-sophies-world-segment-limits` | Sophie's World (eXoWin3x) | A general protection fault as the game starts: it reads up to 16 KB past the end of a segment, which DOSBox never shows | Imports the configuration with `segment_limits=false` |
+| `exo-oddballz-segment-limits` | Oddballz (eXoWin3x) | A general protection fault as the game starts: the S3 driver in 16.7M colours runs past its 4 KB segment with 32-bit offsets, which DOSBox never shows | Imports the configuration with `segment_limits=false` |
 
 The two Titus games share a sound engine that turns each signed sample
 into an unsigned 0 to 63 and scales it by the note's volume without
