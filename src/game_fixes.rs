@@ -7,7 +7,7 @@
 //! a program that a listed fix names starts and the fix doesn't apply to
 //! it (`listed_misses`).
 //!
-//! There are eight kinds:
+//! There are nine kinds:
 //!
 //! - [`Kind::Code`]: code bytes in conventional memory, patched in place.
 //!   The check runs when a program starts a reset of the Sound Blaster's
@@ -55,6 +55,11 @@
 //!   naming a program the game hasn't got. The configuration isn't
 //!   changed, and as the profile holds the fixed line, `game_fixes` and
 //!   `game_fixes_off` don't take it back.
+//! - [`Kind::DiskImage`]: a disk image by name and size whose bytes a
+//!   booted system reads patched, for a file of a game installed on the
+//!   image, such as Masque Solitaire Antics's settings in eXoWin3x's
+//!   image. The image isn't changed, and what the system writes there
+//!   reads back as written.
 //!
 //! The Sound Blaster fixes are for the driver of two Titus games of 1993
 //! with the same sound engine: Prehistorik 2 and Blues Brothers: Jukebox
@@ -214,6 +219,17 @@ pub enum Kind {
         program: &'static str,
         size: usize,
         shims: Shims,
+    },
+    /// A disk image whose bytes a booted system reads patched: the image
+    /// file's name, its size, and the bytes, by offset in the image. Only
+    /// an image of that name and size where every piece is as the game
+    /// shipped it gets the fix, when the system boots (`disk_image_fix`).
+    /// A read sees the patch where the bytes it covers are still as
+    /// shipped, so what the system writes over them reads back.
+    DiskImage {
+        image: &'static str,
+        size: u64,
+        code: &'static CodePatch,
     },
 }
 
@@ -1839,6 +1855,40 @@ const ISHAR3_DISK_SPEED_DIV_ZERO: CodePatch = CodePatch {
 };
 
 /// The fixes rust-dos knows.
+/// Masque Solitaire Antics's settings, C:\\SOLANTIC\\SOLANTIC.CFG in
+/// eXoWin3x's image of the game's MS-DOS 6 and Windows 3.1 install, at
+/// 254B800h in the image: the volume label of the CD it looks for in
+/// drive D:, as its installer read it. The installer ran in DOSBox
+/// SVN-Daum, whose booted Windows found no label on the CD drive, so it
+/// kept C:'s, MS-DOS_6, from the search before; there the game's check
+/// finds none again and passes. A drive that answers with the CD's
+/// label, SOLANTICS (SOLANTIC.S as a search names it), fails the check
+/// with "Insert Solitare Antics into Drive D:". The patch stores the CD's
+/// label.
+const MASQUE_SOLITAIRE_CD_LABEL: CodePatch = CodePatch {
+    checks: &[
+        // The file's start: 3, "D" (the CD's drive)...
+        Bytes {
+            at: 0x254_B800,
+            bytes: &[0x03, 0x00, b'D', 0x00],
+        },
+        // ...and the game's name after the label.
+        Bytes {
+            at: 0x254_B81F,
+            bytes: b"Solitare Antics\0NTIC\0solantic.cfg",
+        },
+    ],
+    irq_handler: None,
+    patches: &[(
+        Bytes {
+            at: 0x254_B804,
+            bytes: b"MS-DOS_6\0\0\0",
+        },
+        b"SOLANTIC.S\0",
+    )],
+    data: &[],
+};
+
 pub const FIXES: &[Fix] = &[
     Fix {
         name: "prehistorik2-sb-mix",
@@ -2052,6 +2102,17 @@ pub const FIXES: &[Fix] = &[
             program: "START.EXE",
             size: 110_467,
             code: &ISHAR3_DISK_SPEED_DIV_ZERO,
+        },
+    },
+    Fix {
+        name: "masque-solitaire-cd-label",
+        game: "Masque Solitaire Antics (eXoWin3x's disk image)",
+        reason: "asks to \"Insert Solitare Antics into Drive D:\" with the CD in: its settings \
+                 hold C:'s volume label for the CD's, as DOSBox SVN-Daum gave its installer",
+        kind: Kind::DiskImage {
+            image: "i100_203.img",
+            size: 104_767_488,
+            code: &MASQUE_SOLITAIRE_CD_LABEL,
         },
     },
     Fix {
@@ -2295,7 +2356,8 @@ pub fn find_code(
                 | Kind::Win32 { .. }
                 | Kind::Win32Decrypted { .. }
                 | Kind::Win32Shims { .. }
-                | Kind::Dosbox { .. } => None,
+                | Kind::Dosbox { .. }
+                | Kind::DiskImage { .. } => None,
             })
             .collect()
     });
@@ -2445,11 +2507,13 @@ pub fn read_fix(path: &str, bytes: &[u8]) -> Option<&'static Fix> {
 }
 
 /// Whether `buf`, read unpatched from `offset` of the file of `fix` (of
-/// [`Kind::Read`]), is as the game shipped it where it covers a piece of
-/// the fix's code. A file that `read_fix` found to be the game's can have
-/// been written since, and a read that finds it so has it checked again.
+/// [`Kind::Read`]) or its disk image (of [`Kind::DiskImage`]), is as the
+/// game shipped it where it covers a piece of the fix's code. A file that
+/// `read_fix` found to be the game's, or an image `disk_image_fix` did,
+/// can have been written since, and a read that finds it so has it
+/// checked again.
 pub fn read_unchanged(fix: &Fix, offset: u64, buf: &[u8]) -> bool {
-    let Kind::Read { code, .. } = fix.kind else {
+    let (Kind::Read { code, .. } | Kind::DiskImage { code, .. }) = fix.kind else {
         return false;
     };
     let end = offset + buf.len() as u64;
@@ -2465,12 +2529,13 @@ pub fn read_unchanged(fix: &Fix, offset: u64, buf: &[u8]) -> bool {
     })
 }
 
-/// What `fix` (of [`Kind::Read`]) changes in a read of `buf.len()` bytes
-/// from `offset` of its file: `buf` patched where the read covers the
-/// code. The fix has checked the whole file (`read_fix`), and the read
+/// What `fix` (of [`Kind::Read`] or [`Kind::DiskImage`]) changes in a
+/// read of `buf.len()` bytes from `offset` of its file or image: `buf`
+/// patched where the read covers the code. The fix has checked the whole
+/// file (`read_fix`) or image (`disk_image_fix`), and the read
 /// (`read_unchanged`), so a read of part of a piece gets that part.
 pub fn patch_read(fix: &Fix, offset: u64, buf: &mut [u8]) {
-    let Kind::Read { code, .. } = fix.kind else {
+    let (Kind::Read { code, .. } | Kind::DiskImage { code, .. }) = fix.kind else {
         return;
     };
     let end = offset + buf.len() as u64;
@@ -2480,6 +2545,34 @@ pub fn patch_read(fix: &Fix, offset: u64, buf: &mut [u8]) {
             buf[(at - offset) as usize] = byte;
         }
     }
+}
+
+/// The fix of [`Kind::DiskImage`] for the disk image `path` of `len`
+/// bytes, whether or not it is enabled: None when no fix is for an image
+/// of that name and size, or the image isn't as the game shipped it where
+/// the fix's pieces are. `read` reads the image's bytes from an offset,
+/// false when it can't.
+pub fn disk_image_fix(
+    path: &std::path::Path,
+    len: u64,
+    read: impl Fn(u64, &mut [u8]) -> bool,
+) -> Option<&'static Fix> {
+    let name = path.file_name()?.to_str()?;
+    FIXES.iter().find(|fix| match fix.kind {
+        Kind::DiskImage { image, size, code } => {
+            len == size
+                && name.eq_ignore_ascii_case(image)
+                && code
+                    .checks
+                    .iter()
+                    .chain(code.patches.iter().map(|(old, _)| old))
+                    .all(|b| {
+                        let mut buf = vec![0; b.bytes.len()];
+                        read(b.at as u64, &mut buf) && buf == b.bytes
+                    })
+        }
+        _ => false,
+    })
 }
 
 /// The fix for the Win32 program file `bytes` that the built-in Windows
@@ -2628,7 +2721,8 @@ mod tests {
             | Kind::Win32 { .. }
             | Kind::Win32Decrypted { .. }
             | Kind::Win32Shims { .. }
-            | Kind::Dosbox { .. } => None,
+            | Kind::Dosbox { .. }
+            | Kind::DiskImage { .. } => None,
         })
     }
 
@@ -2642,7 +2736,8 @@ mod tests {
             }
             Kind::Read { code, .. }
             | Kind::Win32 { code, .. }
-            | Kind::Win32Decrypted { code, .. } => vec![(fix, code)],
+            | Kind::Win32Decrypted { code, .. }
+            | Kind::DiskImage { code, .. } => vec![(fix, code)],
             Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } => vec![],
         })
     }
@@ -2900,7 +2995,8 @@ mod tests {
                 Kind::AtLoad { programs, .. } => programs.iter().map(|&(_, c)| c).collect(),
                 Kind::Read { code, .. }
                 | Kind::Win32 { code, .. }
-                | Kind::Win32Decrypted { code, .. } => vec![code],
+                | Kind::Win32Decrypted { code, .. }
+                | Kind::DiskImage { code, .. } => vec![code],
                 Kind::Code(_) | Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } => vec![],
             };
             for code in files {

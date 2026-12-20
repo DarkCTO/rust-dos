@@ -173,6 +173,26 @@ impl Bus {
         )
     }
 
+    /// A booted system reads its disk images through the fixes of
+    /// `game_fixes::Kind::DiskImage` that are for them and enabled, and
+    /// the others as they are.
+    pub fn attach_disk_image_fixes(&mut self) {
+        for drive in 0..crate::disk::DRIVE_SLOTS {
+            let Some(image) = self.disk.bios_image(drive) else { continue };
+            let fix = image.find_game_fix().filter(|&fix| self.game_fix_enabled(fix));
+            if let Some(fix) = fix {
+                self.log_string(&format!(
+                    "[game fix] {}: {} ({}): {} patched as the system reads it",
+                    fix.name,
+                    fix.game,
+                    fix.reason,
+                    image.path().display()
+                ));
+            }
+            image.set_game_fix(fix);
+        }
+    }
+
     /// Log each fix that a `game_fixes` list allows, and that is for the
     /// program file `file` by its name, that doesn't apply to it as it
     /// starts at `start` from `path` (`game_fixes::listed_misses`).

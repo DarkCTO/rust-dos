@@ -2270,6 +2270,14 @@ order.
   [docs/builtin-windows-architecture.md](docs/builtin-windows-architecture.md).
   The settings window sets it too, as "Built-in Windows" (auto, on or off)
   on its Emulator page; a change there takes effect at the DOS prompt.
+  For an application that uses MFC42, the built-in Windows first looks
+  for a copy of `MFC42.DLL` beside the program, in the guest system
+  directory or in the `win32_dlls` folder. Without one it supplies
+  part of the ANSI runtime for modal dialogs, including list boxes
+  and strings. Programs that call other MFC functions can still stop
+  at a missing function. Replacing MSVCRT through `win32_dlls_replace`
+  with a DLL in that folder also disables the MFC42 fallback, which
+  uses the built-in MSVCRT heap.
 * `win32_dlls` names a host folder of Win32 DLLs that programs under the
   built-in Windows may load as their own code, such as Wine's 32-bit
   `lib/wine/i386-windows` folder. A DLL a program needs that is neither
@@ -4211,6 +4219,7 @@ configuration file and has its name: `games/keen4.meta` for the profile
 ```ini
 [game]
 title=Commander Keen 4
+developer=id Software
 release_date=1991-12-15
 edition=Shareware
 
@@ -4233,7 +4242,8 @@ sound.sbtype=sb16
 | Section | Setting | Meaning |
 |---|---|---|
 | `[game]` | `title` | The game's title, shown in the window's title while it plays |
-| `[game]` | `release_date` | When it came out: a year, a month (`1991-12`) or a day |
+| `[game]` | `developer` | Who developed the game, shown in the launch log |
+| `[game]` | `release_date` | When it came out. Use `1991` for the year alone, `1991-12` for the month or `1991-12-15` for the day |
 | `[game]` | `edition` | Which edition it is, such as `CD` or `Gold` |
 | `[patch]` | `version` | The version of the game that is used |
 | `[patch]` | `latest` | `true` if that is confirmed to be the latest version, `false` if there is a later one. Leave it out if nobody has checked |
@@ -4392,7 +4402,12 @@ programs itself, so the Win32 fixes don't reach it. Some patch a
 reads it through DOS. Others skip a program the game starts, with the
 exit code it would have given, or run a Win32 program on the built-in
 Windows with a few behaviours of the older Windows it was made for, such
-as Win32s's; its file and other programs don't change.
+as Win32s's; its file and other programs don't change. One more kind is
+for a game installed on a disk image that a system boots from: matched
+by the image's file name and size, and by the bytes it checks, when the
+system boots, it has the system read those bytes of the image patched.
+The image doesn't change, and what the system writes over them reads
+back as written.
 
 A few are for a game's DOSBox configuration, which a collection may
 ship with a command that fails in DOSBox too, such as one naming a
@@ -4411,6 +4426,7 @@ is for.
 | `jungle-jack-opl-delay` | Jungle Jack (with Sound Blaster music) | The scrolling stutters a few times a second, in DOSBox too, and by the same timing on a real PC: the music driver's waits after each FM register write hide the screen's retrace from the game, which then shows a frame twice | Takes the waits out of the driver, `SOUND\SBLASTER.MDI`, which rust-dos's FM chip doesn't need; it writes the same registers and values. Another game with this build of the driver loses the same waits |
 | `lol2-virtual-size` | Lands of Lore: Guardians of Destiny | In Huline's cantina, after Baccata speaks, the game stops with "Memory allocation of 1309694 bytes failed!!" | Patches its launchers, LOLG.EXE and SETUPG.EXE, when LOLG.DAT is beside them, to give DOS/4GW 32 MB of virtual memory instead of 24 MB |
 | `ishar3-disk-speed-div-zero` | Ishar 3: The Seven Gates of Infinity (GOG `1.00 GOG v2`) | On startup the game exits to DOS with code 1 after switching to graphics mode: its `s.tst` read-speed benchmark divides 9,000,000 by the elapsed 60 Hz ticks without checking for zero, and reads faster than ~9 MB/s (the default `hard_disk_speed=maximum`, `fast` at ~15 MB/s, or a cached drive) take 0 ticks | Patches `START.EXE` as its DOS extender reads it to clamp the elapsed tick count to at least 1, keeping the handle close and fallback path intact |
+| `masque-solitaire-cd-label` | Masque Solitaire Antics (eXoWin3x's disk image `i100_203.img`, MS-DOS 6 and Windows 3.1 with the game installed) | With the CD in drive D:, the game stops at "Insert Solitare Antics into Drive D:". It compares the CD's volume label with the one its settings (`C:\SOLANTIC\SOLANTIC.CFG`) stored at install, and those hold C:'s label, `MS-DOS_6`: the installer ran in DOSBox SVN-Daum, whose booted Windows found no label on the CD drive and kept C:'s from the search before, and the game's check finds none there and passes. A drive that answers with the CD's label, as rust-dos's does, fails it | The system reads the settings with the CD's label, `SOLANTIC.S`, as a search names it |
 | `nfl-football-win31-ticks` | NFL Football (Konami, for Windows, the two-floppy release of 1994, on the built-in Windows) | Before a snap or a kickoff the play clock stands still and a click doesn't snap the ball, at `cycles=auto` and at any speed from about 10000 cycles up. The game adds the milliseconds of each frame's GetTickCount divided by 10 to its clock and drops the remainder, so a frame shorter than 10 ms adds nothing. Its clock moves on every millisecond here, and in steps of about 5 ms on Windows 98 SE, so a fast PC stops it there too; on Windows 3.1, which the game was made for, it moves on in steps of 54.925 ms, and the clock runs at any speed | Gives NFL.EXE's task Windows 3.1's GetTickCount, GetCurrentTime and GetSystemMSecCount, with its messages' times and its timers at the same ticks (as the `win32_shims` setting's `win31` does). Other programs keep Windows 98's |
 | `rebel2-gus-port` | Star Wars: Rebel Assault II (the US rerelease of January 1996) | On the first start the game offers to detect the hardware. With the emulator's default sound cards, answering Yes drops back to the DOS prompt and the game doesn't start (answering No and choosing the card by hand avoids it). A real PC with a Gravis UltraSound at 240h has the same bug: the detection sets the card's mixer through the wrong port, the system timer's, and the timer then runs so fast that the launcher crashes | Patches the launcher, `LAUNCH\RA2.EXE`, as DOS/4GW reads it, so the detection sets the mixer on the card. Detection then finishes and the game plays with UltraSound sound |
 | `microprose-dswap` | F-117A, F-19, Gunship 2000, Covert Action | DSWAP.EXE wants the original install disk and waits for it | Skips DSWAP.EXE with exit code 1, as if the disk was there |

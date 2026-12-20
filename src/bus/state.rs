@@ -1308,6 +1308,9 @@ impl Bus {
         }
         // A booted system's disks keep journals; the built-in DOS's don't.
         self.disk.keep_journals(self.boot.is_some());
+        if self.boot.is_some() {
+            self.attach_disk_image_fixes();
+        }
         // A state of the built-in DOS over a booted system: what it wrote
         // on the host directories it had as disks goes into them, and the
         // discs made of host folders go.

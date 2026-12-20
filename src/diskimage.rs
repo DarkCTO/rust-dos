@@ -547,6 +547,9 @@ pub struct DiskImage {
     /// The disk as a state file keeps it, for a load that goes back
     /// further than the journal (`offer_replacement`).
     replacement: RefCell<Option<SavedDisk>>,
+    /// The game fix whose bytes its reads see patched
+    /// (`game_fixes::Kind::DiskImage`), while a booted system runs.
+    game_fix: Cell<Option<&'static crate::game_fixes::Fix>>,
 }
 
 /// A disk as a state file of the system booted from it keeps it, beside
@@ -736,6 +739,7 @@ impl DiskImage {
             generation: Cell::new(0),
             journal: RefCell::new(None),
             replacement: RefCell::new(None),
+            game_fix: Cell::new(None),
         };
         let (geometry, bios_type) = if floppy {
             let stated = match &disk.backing {
@@ -842,7 +846,13 @@ impl DiskImage {
     /// with what was read in `buf` all the same, as a BIOS has it.
     pub fn read(&self, lba: u64, buf: &mut [u8]) -> Result<(), u8> {
         self.check(lba, buf.len())?;
-        self.read_at(lba * SECTOR_SIZE as u64, buf).map_err(|_| STATUS_CONTROLLER_FAILURE)?;
+        let at = lba * SECTOR_SIZE as u64;
+        self.read_at(at, buf).map_err(|_| STATUS_CONTROLLER_FAILURE)?;
+        if let Some(fix) = self.game_fix.get()
+            && crate::game_fixes::read_unchanged(fix, at, buf)
+        {
+            crate::game_fixes::patch_read(fix, at, buf);
+        }
         match &self.backing {
             Backing::File(file) => {
                 let count = buf.len().div_ceil(SECTOR_SIZE) as u64;
@@ -861,6 +871,19 @@ impl DiskImage {
             },
             Backing::Delta(delta) => delta.read_at(at, buf),
         }
+    }
+
+    /// The game fix for this image (`game_fixes::disk_image_fix`),
+    /// whether or not it is enabled.
+    pub fn find_game_fix(&self) -> Option<&'static crate::game_fixes::Fix> {
+        crate::game_fixes::disk_image_fix(&self.path, self.sectors * SECTOR_SIZE as u64, |at, buf| {
+            self.read_at(at, buf).is_ok()
+        })
+    }
+
+    /// Have reads see `fix`'s bytes patched from now on, or none.
+    pub fn set_game_fix(&self, fix: Option<&'static crate::game_fixes::Fix>) {
+        self.game_fix.set(fix);
     }
 
     /// Write `data` from sector `lba` on.
@@ -1179,6 +1202,73 @@ fn hard_disk_geometry(boot: &[u8], sectors: u64, stated: Option<Chs>) -> Chs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fix of `game_fixes::Kind::DiskImage` patches what a read of its
+    /// image gets, once it is set on the image, and only where the bytes
+    /// are still as shipped: what the system writes reads back, and the
+    /// image file isn't changed. Another image of the name isn't the game's.
+    #[test]
+    fn a_disk_image_fix_patches_reads_until_the_system_writes_there() {
+        use crate::game_fixes::{Kind, by_name};
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let fix = by_name("masque-solitaire-cd-label").unwrap();
+        let Kind::DiskImage { image, size, code } = fix.kind else { panic!("not a disk image fix") };
+        let dir = crate::test_dir::path("diskimage-game-fix");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(image);
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.set_len(size).unwrap();
+        let pieces = code.checks.iter().chain(code.patches.iter().map(|(old, _)| old));
+        for b in pieces {
+            file.seek(SeekFrom::Start(b.at as u64)).unwrap();
+            file.write_all(b.bytes).unwrap();
+        }
+        drop(file);
+
+        let disk = DiskImage::open_delta(&path, &dir.join("game.rdelta"), false, None, false).unwrap();
+        assert_eq!(disk.find_game_fix().map(|f| f.name), Some(fix.name));
+        let (old, new) = &code.patches[0];
+        let (lba, at) = ((old.at / SECTOR_SIZE) as u64, old.at % SECTOR_SIZE);
+        let span = at..at + old.bytes.len();
+        let mut sector = vec![0u8; SECTOR_SIZE];
+        disk.read(lba, &mut sector).unwrap();
+        assert_eq!(&sector[span.clone()], old.bytes, "no fix set: as shipped");
+
+        disk.set_game_fix(Some(fix));
+        disk.read(lba, &mut sector).unwrap();
+        assert_eq!(&sector[span.clone()], *new);
+        // A read of two sectors from the one before gets it too.
+        let mut two = vec![0u8; 2 * SECTOR_SIZE];
+        disk.read(lba - 1, &mut two).unwrap();
+        assert_eq!(&two[SECTOR_SIZE + at..SECTOR_SIZE + span.end], *new);
+
+        // The system writes the sector: its bytes read back.
+        let written = vec![b'W'; old.bytes.len()];
+        sector[span.clone()].copy_from_slice(&written);
+        disk.write(lba, &sector).unwrap();
+        disk.read(lba, &mut sector).unwrap();
+        assert_eq!(&sector[span.clone()], &written[..]);
+
+        // The image itself is as it was.
+        let mut stored = vec![0u8; old.bytes.len()];
+        let mut file = std::fs::File::open(&path).unwrap();
+        file.seek(SeekFrom::Start(old.at as u64)).unwrap();
+        file.read_exact(&mut stored).unwrap();
+        assert_eq!(stored, old.bytes);
+
+        // An image of the name and another size, or without the pieces,
+        // isn't the game's.
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let smaller = other.join(image);
+        std::fs::File::create(&smaller).unwrap().set_len(size - SECTOR_SIZE as u64).unwrap();
+        assert!(DiskImage::open(&smaller, false, None, true).unwrap().find_game_fix().is_none());
+        std::fs::remove_file(&smaller).unwrap();
+        std::fs::File::create(&smaller).unwrap().set_len(size).unwrap();
+        assert!(DiskImage::open(&smaller, false, None, true).unwrap().find_game_fix().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
         let dir = crate::test_dir::path("diskimage");
