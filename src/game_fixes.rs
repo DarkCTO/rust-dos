@@ -4,7 +4,7 @@
 //! changes for a program that isn't recognised, and `game_fixes = false`
 //! or `game_fixes_off = <names>` turns them off.
 //!
-//! There are seven kinds:
+//! There are eight kinds:
 //!
 //! - [`Kind::Code`]: code bytes in conventional memory, patched in place.
 //!   The check runs when a program starts a reset of the Sound Blaster's
@@ -27,8 +27,9 @@
 //!   as the environment Lands of Lore 2's launchers give DOS/4GW.
 //! - [`Kind::Read`]: a program by name and size whose file DOS reads
 //!   patched, for the 32-bit code a DOS extender reads from the file
-//!   itself, such as Rebel Assault II's launcher under DOS/4GW. The file
-//!   on the disk isn't changed.
+//!   itself, such as Rebel Assault II's launcher under DOS/4GW, and for a
+//!   batch file the shell runs, such as WinGenius's menu. The file on the
+//!   disk isn't changed.
 //! - [`Kind::Win32`]: a Win32 program by name and size whose file is
 //!   patched as the built-in Windows loads it, such as Test Drive 4's.
 //!   Windows booted from a disk image loads its programs itself, and
@@ -44,6 +45,13 @@
 //!   Windows (`win32::shims`), such as Win32s's for Lunicus and Windows
 //!   3.1's version for the CHIP CD-ROM's shop. Its file isn't changed,
 //!   and other programs keep Windows 98's behaviour.
+//! - [`Kind::Dosbox`]: a command of a game's DOSBox configuration, by the
+//!   game's folder that its mounts name and the line as written, that the
+//!   import (`import::dosbox`) writes fixed in the profile: a line that
+//!   fails in DOSBox too, such as one of a collection's configurations
+//!   naming a program the game hasn't got. The configuration isn't
+//!   changed, and as the profile holds the fixed line, `game_fixes` and
+//!   `game_fixes_off` don't take it back.
 //!
 //! The Sound Blaster fixes are for the driver of two Titus games of 1993
 //! with the same sound engine: Prehistorik 2 and Blues Brothers: Jukebox
@@ -151,6 +159,16 @@ pub enum Kind {
         program: &'static str,
         size: usize,
         code: &'static CodePatch,
+    },
+    /// A command of a DOSBox configuration that the import writes fixed
+    /// (`dosbox_line`): the game's folder, a folder the configuration's
+    /// MOUNT or IMGMOUNT lines name in their path, the line as written
+    /// (but for its case, its spaces and a leading `@`), and the line in
+    /// its place.
+    Dosbox {
+        folder: &'static str,
+        line: &'static str,
+        with: &'static str,
     },
     /// A Win32 program whose file is patched as the built-in Windows
     /// loads it: its file name, the file's size, and its code, by RVA.
@@ -1431,6 +1449,28 @@ macro_rules! rebel2_gus_helper {
 /// same way. For the US rerelease of January 1996:
 /// RA2.EXE of 657721 bytes, SHA-256
 /// 3857f4fb616eed9b7c19804594bad856afcca0b0a0f82352632b0a0b11e89249.
+/// WinGenius's RUN.BAT, eXoWin3x's menu of its five games: the lines of
+/// choices 5 and 4 go to `epi3` and `epi2`, choices 3 and 2's games,
+/// where the labels of their own are `epi5` and `epi4`.
+const WINGENIUS_MENU: CodePatch = CodePatch {
+    checks: &[
+        Bytes {
+            at: 264,
+            bytes: b"if errorlevel = 5 goto epi",
+        },
+        Bytes {
+            at: 293,
+            bytes: b"if errorlevel = 4 goto epi",
+        },
+    ],
+    irq_handler: None,
+    patches: &[
+        (Bytes { at: 290, bytes: b"3" }, b"5"),
+        (Bytes { at: 319, bytes: b"2" }, b"4"),
+    ],
+    data: &[],
+};
+
 const REBEL2_GUS_PORT: CodePatch = CodePatch {
     checks: &[
         // The port's address (31B3Ch in object 3, before the fixup) /
@@ -2055,7 +2095,97 @@ pub const FIXES: &[Fix] = &[
             beside: Some("WVD.EXE"),
         },
     },
+    Fix {
+        name: "wingenius-menu",
+        game: "WinGenius (eXoWin3x's menu)",
+        reason: "the menu's choices 4 and 5, WinJump and WinHex, start WinCheckers and \
+                 WinConnect: RUN.BAT's lines for them go to the labels of choices 2 and 3",
+        kind: Kind::Read {
+            program: "RUN.BAT",
+            size: 753,
+            code: &WINGENIUS_MENU,
+        },
+    },
+    Fix {
+        name: "exo-shark-runexit",
+        game: "Shark! (eXoWin3x)",
+        reason: "Windows ends as the game starts: SHARK16 unpacks the game, starts it and \
+                 ends, and RUNEXIT, which the configuration starts it with, ends Windows \
+                 when the program it started does",
+        kind: Kind::Dosbox {
+            folder: "ambShrk",
+            line: "win runexit shark16",
+            with: "win shark16",
+        },
+    },
+    Fix {
+        name: "exo-explorers-program",
+        game: "Explorers of the New World (eXoWin3x)",
+        reason: "nothing starts: the configuration runs XPLNRW, and the CD's program is \
+                 XPLRNW.EXE",
+        kind: Kind::Dosbox {
+            folder: "ExpNewW",
+            line: "win runexit xplnrw",
+            with: "win runexit xplrnw",
+        },
+    },
+    Fix {
+        name: "exo-fruit-picker-program",
+        game: "Fruit-Picker (eXoWin3x)",
+        reason: "nothing starts: the configuration runs FRUIT~1, and FRUIT-PICKER.EXE's short \
+                 name is FRUIT-~1.EXE, by DOSBox's rule as by Windows'",
+        kind: Kind::Dosbox {
+            folder: "FrutPick",
+            line: "win runexit fruit~1",
+            with: "win runexit fruit-~1",
+        },
+    },
+    Fix {
+        name: "exo-titanic-cd",
+        game: "Titanic: A Mysterious Undersea Adventure (eXoWin3x)",
+        reason: "the game can't find its CD: the configuration mounts the folder CD\\CD as \
+                 D:, and the game's CD is the folder CD",
+        kind: Kind::Dosbox {
+            folder: "TitMyst",
+            line: "mount d .\\eXoWin3x\\TitMyst\\cd\\cd\\ -t cdrom",
+            with: "mount d .\\eXoWin3x\\TitMyst\\cd\\ -t cdrom",
+        },
+    },
 ];
+
+/// The fix of [`Kind::Dosbox`] for the command `line` of a DOSBox
+/// configuration whose commands are `lines`, and the line in its place,
+/// with the `@` it started with. None when no fix is for it.
+pub fn dosbox_line(lines: &[String], line: &str) -> Option<(&'static Fix, String)> {
+    let plain = |l: &str| {
+        let words: Vec<&str> = l.trim().trim_start_matches('@').split_whitespace().collect();
+        words.join(" ").to_ascii_lowercase()
+    };
+    let wanted = plain(line);
+    FIXES.iter().find_map(|fix| {
+        let Kind::Dosbox { folder, line: old, with } = fix.kind else {
+            return None;
+        };
+        if wanted != plain(old) || !mounts_folder(lines, folder) {
+            return None;
+        }
+        let at = if line.trim_start().starts_with('@') { "@" } else { "" };
+        Some((fix, format!("{at}{with}")))
+    })
+}
+
+/// Whether one of the MOUNT or IMGMOUNT lines of `lines` names `folder`
+/// in its path.
+fn mounts_folder(lines: &[String], folder: &str) -> bool {
+    lines.iter().any(|line| {
+        let mut words = line.trim().trim_start_matches('@').split_whitespace();
+        let verb = words.next().unwrap_or("").to_ascii_lowercase();
+        (verb == "mount" || verb == "imgmount")
+            && words.nth(1).is_some_and(|path| {
+                path.trim_matches('"').split(['\\', '/']).any(|part| part.eq_ignore_ascii_case(folder))
+            })
+    })
+}
 
 /// The fix called `name`.
 pub fn by_name(name: &str) -> Option<&'static Fix> {
@@ -2100,7 +2230,8 @@ pub fn find_code(
                 | Kind::Read { .. }
                 | Kind::Win32 { .. }
                 | Kind::Win32Decrypted { .. }
-                | Kind::Win32Shims { .. } => None,
+                | Kind::Win32Shims { .. }
+                | Kind::Dosbox { .. } => None,
             })
             .collect()
     });
@@ -2432,7 +2563,8 @@ mod tests {
             | Kind::Read { .. }
             | Kind::Win32 { .. }
             | Kind::Win32Decrypted { .. }
-            | Kind::Win32Shims { .. } => None,
+            | Kind::Win32Shims { .. }
+            | Kind::Dosbox { .. } => None,
         })
     }
 
@@ -2447,7 +2579,7 @@ mod tests {
             Kind::Read { code, .. }
             | Kind::Win32 { code, .. }
             | Kind::Win32Decrypted { code, .. } => vec![(fix, code)],
-            Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } => vec![],
+            Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } => vec![],
         })
     }
 
@@ -2627,7 +2759,7 @@ mod tests {
                 Kind::Read { code, .. }
                 | Kind::Win32 { code, .. }
                 | Kind::Win32Decrypted { code, .. } => vec![code],
-                Kind::Code(_) | Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } => vec![],
+                Kind::Code(_) | Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } => vec![],
             };
             for code in files {
                 assert!(code.data.is_empty(), "{} has data it never writes", fix.name);

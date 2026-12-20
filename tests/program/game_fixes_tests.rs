@@ -76,7 +76,8 @@ fn code(name: &str) -> &'static CodePatch {
         | Kind::Read { .. }
         | Kind::Win32 { .. }
         | Kind::Win32Decrypted { .. }
-        | Kind::Win32Shims { .. } => {
+        | Kind::Win32Shims { .. }
+        | Kind::Dosbox { .. } => {
             panic!("{name} isn't a code fix")
         }
     }
@@ -1047,4 +1048,46 @@ fn ishar3_disk_speed_benchmark_divides_by_zero_without_the_fix() {
     // Unpatched code faults with #DE (vector 0) when elapsed ticks is 0.
     let (vec, _, _, _) = run_ishar3_bench(unpatched, 3, 3, 60);
     assert_eq!(vec, 0x00);
+}
+
+/// A RUN.BAT of WinGenius's size with its menu's lines where the fix
+/// looks for them, the rest filled with REM lines.
+fn wingenius_menu() -> Vec<u8> {
+    let mut file = b"@echo off\r\n".to_vec();
+    while file.len() < 264 - 2 {
+        let rem: &[u8] = if 264 - 2 - file.len() >= 8 { b"rem\r\n" } else { b"\r\n" };
+        file.extend_from_slice(&rem[..rem.len().min(264 - 2 - file.len())]);
+    }
+    file.extend_from_slice(b"\r\nif errorlevel = 5 goto epi3\r\nif errorlevel = 4 goto epi2\r\n");
+    while file.len() < 753 {
+        file.push(if file.len() % 2 == 0 { b'\r' } else { b'\n' });
+    }
+    file.truncate(753);
+    file
+}
+
+/// The lines waiting to run after the shell starts `file` as RUN.BAT,
+/// with `setup` done first.
+fn run_menu(name: &str, file: &[u8], setup: impl Fn(&mut Cpu)) -> Vec<String> {
+    let dir = PathBuf::from("target/test_game_fixes").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("RUN.BAT"), file).unwrap();
+    let mut cpu = Cpu::new(dir);
+    setup(&mut cpu);
+    assert!(cpu.start_batch_file("C:\\RUN.BAT", "RUN", "", false));
+    cpu.batch.pending_lines().into_iter().filter(|l| l.starts_with("if")).collect()
+}
+
+#[test]
+fn wingenius_menu_starts_each_game_it_offers() {
+    let file = wingenius_menu();
+    assert_eq!(file.len(), 753);
+    assert_eq!(&file[264..291], b"if errorlevel = 5 goto epi3");
+    assert_eq!(run_menu("wingenius", &file, |_| {}), ["if errorlevel = 5 goto epi5", "if errorlevel = 4 goto epi4"]);
+    let unpatched = ["if errorlevel = 5 goto epi3", "if errorlevel = 4 goto epi2"];
+    assert_eq!(run_menu("wingenius_off", &file, |cpu| cpu.bus.game_fixes = false), unpatched);
+    let mut longer = file.clone();
+    longer.extend_from_slice(b"\r\n");
+    assert_eq!(run_menu("wingenius_other", &longer, |_| {}), unpatched);
 }

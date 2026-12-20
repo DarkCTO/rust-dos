@@ -4364,6 +4364,15 @@ exit code it would have given, or run a Win32 program on the built-in
 Windows with a few behaviours of the older Windows it was made for, such
 as Win32s's; its file and other programs don't change.
 
+A few are for a game's DOSBox configuration, which a collection may
+ship with a command that fails in DOSBox too, such as one naming a
+program the game hasn't got. Importing the configuration writes the line
+fixed in the profile, and says so; the configuration doesn't change. As
+the profile holds the fixed line, `game_fixes=false` doesn't take it
+back: change the line in the profile instead. A batch file the shell
+runs is patched as DOS reads a program's file, when it is the one a fix
+is for.
+
 | Name | Game | What goes wrong | What the fix does |
 |------|------|-----------------|-------------------|
 | `prehistorik2-sb-mix` | Prehistorik 2 | Music and effects click at every note and sit far below the centre line, on a real Sound Blaster too | Patches the driver to mix around the centre |
@@ -4389,6 +4398,11 @@ as Win32s's; its file and other programs don't change.
 | `chip-esd-win31` | CHIP CD-ROM (its shop, on the built-in Windows) | The shop, SYSTEM\ESD.EXE, stops with "Das Programm läuft nur unter WINDOWS 3.1x im erweiterten Modus": it takes only Windows 3.1x, and the built-in Windows gives 16-bit programs Windows 95's 3.95. It also needs Windows 3.1's enhanced-mode VMM | Gives the shop's task Windows 3.1's version, 3.10, from GetVersion and INT 2Fh AX=1600h, and the 16-bit programs Windows 3.1's VMM (as the `win32_shims` setting's `win31` does) until none of them runs. Other programs keep Windows 95's version, and without the shop the 16-bit programs keep Windows 98's VMM |
 | `vampires-coffin-win31-ticks` | The Vampire's Coffin (Victor Vector & Yondo, on the built-in Windows) | The opening runs ahead of a real PC: each scene waits for GetTickCount to pass a time, and its milliseconds move on every millisecond here but once a tick of the PC's timer, every 54.925 ms, on Windows 3.1 | Gives VAMPIRE.EXE's task Windows 3.1's GetTickCount, GetCurrentTime and GetSystemMSecCount, with its messages' times and its timers at the same ticks (as the `win32_shims` setting's `win31` does). Other programs keep Windows 98's |
 | `whales-voyage-vesa-intro` | Whale's Voyage (the 1993 CD release) | The CD intro (the "CD-EDITION" title and the story screens) plays in its blocky 320x200 version instead of the sharp 640x400 Super VGA one the CD edition added, on a real PC with VESA in its video BIOS too: its VESA check gives the BIOS a 35-byte buffer for 256 bytes of mode information, which overwrite the intro's code | Patches INTRO.EXE, when WVD.EXE is beside it, as it loads to take the mode information into a 256-byte buffer it no longer needs by then, so the intro finds the 640x400 mode and plays in it. The game after the intro is 320x200 either way |
+| `wingenius-menu` | WinGenius (eXoWin3x's menu of its five games) | Choosing 4, WinJump, starts WinCheckers, and 5, WinHex, starts WinConnect: the menu's batch file sends both to the labels of choices 2 and 3, in DOSBox too | Patches the menu's `RUN.BAT` as the shell runs it, so each choice starts its own game |
+| `exo-shark-runexit` | Shark! (eXoWin3x) | Windows ends as the game starts, in DOSBox too: `SHARK16.EXE` unpacks the game, starts it and ends, and `RUNEXIT`, which the configuration starts it with, ends Windows when the program it started does | Imports the configuration's `win runexit shark16` as `win shark16`, so Windows stays and the game plays |
+| `exo-explorers-program` | Explorers of the New World (eXoWin3x) | Nothing starts, in DOSBox too: the configuration runs `XPLNRW`, and the CD's program is `XPLRNW.EXE` | Imports the line with the program's name |
+| `exo-fruit-picker-program` | Fruit-Picker (eXoWin3x) | Nothing starts, in DOSBox too: the configuration runs `FRUIT~1`, and `Fruit-Picker.exe`'s short name is `FRUIT-~1.EXE` | Imports the line with the program's short name |
+| `exo-titanic-cd` | Titanic: A Mysterious Undersea Adventure (eXoWin3x) | The game can't find its CD, in DOSBox too: the configuration mounts the folder `cd\cd` as D:, and the game's CD is the folder `cd` | Imports the MOUNT line with the CD's folder |
 
 The two Titus games share a sound engine that turns each signed sample
 into an unsigned 0 to 63 and scales it by the note's volume without
