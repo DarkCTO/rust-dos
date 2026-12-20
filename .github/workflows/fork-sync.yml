@@ -8,8 +8,8 @@ name: Fork sync
 # - exo/combined (upstream with the fork's fix branches): pushed when the
 #   merge is clean and the result builds.
 # A merge with conflicts is aborted and that branch is left as it was; it,
-# a failed build or a refused push opens an issue titled "Fork sync needs a
-# hand" (or comments on the open one), which a later clean run closes.
+# a failed build or a refused push fails the run, with what went wrong in
+# its summary. The fork's issues are only for games, so it opens none.
 #
 # A push that changes a file under .github/workflows (upstream's often do)
 # needs a token with the `workflow` scope, which GITHUB_TOKEN can't have:
@@ -23,7 +23,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 concurrency:
   group: fork-sync
@@ -122,28 +121,15 @@ jobs:
       - name: Report
         if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
           BUILD: ${{ steps.build.outcome }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           problems="$RUNNER_TEMP/problems.md"
           touch "$problems"
           if [ "$BUILD" = failure ]; then
             echo "- exo/combined merged with upstream doesn't build, so it wasn't pushed." >> "$problems"
           fi
-          title="Fork sync needs a hand"
-          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
-            --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
           if [ -s "$problems" ]; then
-            body="$(cat "$problems")
-
-          Run: $RUN_URL"
-            if [ -n "$open" ]; then
-              gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
-            else
-              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
-            fi
+            { echo "## Fork sync needs a hand"; echo; cat "$problems"; } >> "$GITHUB_STEP_SUMMARY"
+            cat "$problems"
             exit 1
-          elif [ -n "$open" ]; then
-            gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "Synced cleanly: $RUN_URL"
           fi
