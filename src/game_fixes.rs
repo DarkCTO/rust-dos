@@ -4,7 +4,7 @@
 //! changes for a program that isn't recognised, and `game_fixes = false`
 //! or `game_fixes_off = <names>` turns them off.
 //!
-//! There are eight kinds:
+//! There are nine kinds:
 //!
 //! - [`Kind::Code`]: code bytes in conventional memory, patched in place.
 //!   The check runs when a program starts a reset of the Sound Blaster's
@@ -52,6 +52,13 @@
 //!   naming a program the game hasn't got. The configuration isn't
 //!   changed, and as the profile holds the fixed line, `game_fixes` and
 //!   `game_fixes_off` don't take it back.
+//! - [`Kind::DosboxSetting`]: a setting the import writes in the profile
+//!   of a game, by the game's folder that its DOSBox configuration's
+//!   mounts name, where the game needs DOSBox's way of something that
+//!   rust-dos does as the real machine does, such as segment limits that
+//!   DOSBox never checks. A setting the configuration's own `[rust-dos]`
+//!   section gives wins, and as with [`Kind::Dosbox`], the profile holds
+//!   it.
 //!
 //! The Sound Blaster fixes are for the driver of two Titus games of 1993
 //! with the same sound engine: Prehistorik 2 and Blues Brothers: Jukebox
@@ -169,6 +176,16 @@ pub enum Kind {
         folder: &'static str,
         line: &'static str,
         with: &'static str,
+    },
+    /// A setting the import writes for a game's DOSBox configuration
+    /// (`dosbox_settings`): the game's folder, which the configuration's
+    /// MOUNT or IMGMOUNT lines name in their path, and the setting's
+    /// section, key and value in the profile.
+    DosboxSetting {
+        folder: &'static str,
+        section: &'static str,
+        key: &'static str,
+        value: &'static str,
     },
     /// A Win32 program whose file is patched as the built-in Windows
     /// loads it: its file name, the file's size, and its code, by RVA.
@@ -2151,6 +2168,43 @@ pub const FIXES: &[Fix] = &[
             with: "mount d .\\eXoWin3x\\TitMyst\\cd\\ -t cdrom",
         },
     },
+    Fix {
+        name: "exo-quantum-gate-segment-limits",
+        game: "Quantum Gate (eXoWin3x)",
+        reason: "the game stops with a general protection fault as it starts: its sprite \
+                 code writes 12 bytes past a 128-byte buffer, which DOSBox, checking no segment limits, never shows",
+        kind: Kind::DosboxSetting {
+            folder: "QuantumG",
+            section: "emulator",
+            key: "segment_limits",
+            value: "false",
+        },
+    },
+    Fix {
+        name: "exo-sophies-world-segment-limits",
+        game: "Sophie's World (eXoWin3x)",
+        reason: "a general protection fault as the game starts: it reads up to 16 KB past \
+                 the end of a segment, which DOSBox, checking no segment limits, never shows",
+        kind: Kind::DosboxSetting {
+            folder: "SophiesW",
+            section: "emulator",
+            key: "segment_limits",
+            value: "false",
+        },
+    },
+    Fix {
+        name: "exo-oddballz-segment-limits",
+        game: "Oddballz (eXoWin3x)",
+        reason: "a general protection fault as the game starts: the S3 driver in 16.7M \
+                 colours runs past its 4 KB segment with 32-bit offsets, which DOSBox, \
+                 checking no segment limits, never shows",
+        kind: Kind::DosboxSetting {
+            folder: "oddballz",
+            section: "emulator",
+            key: "segment_limits",
+            value: "false",
+        },
+    },
 ];
 
 /// The fix of [`Kind::Dosbox`] for the command `line` of a DOSBox
@@ -2172,6 +2226,20 @@ pub fn dosbox_line(lines: &[String], line: &str) -> Option<(&'static Fix, String
         let at = if line.trim_start().starts_with('@') { "@" } else { "" };
         Some((fix, format!("{at}{with}")))
     })
+}
+
+/// The fixes of [`Kind::DosboxSetting`] for a DOSBox configuration whose
+/// commands are `lines`, with their settings: (fix, section, key, value).
+pub fn dosbox_settings(lines: &[String]) -> Vec<(&'static Fix, &'static str, &'static str, &'static str)> {
+    FIXES
+        .iter()
+        .filter_map(|fix| match fix.kind {
+            Kind::DosboxSetting { folder, section, key, value } if mounts_folder(lines, folder) => {
+                Some((fix, section, key, value))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether one of the MOUNT or IMGMOUNT lines of `lines` names `folder`
@@ -2231,7 +2299,7 @@ pub fn find_code(
                 | Kind::Win32 { .. }
                 | Kind::Win32Decrypted { .. }
                 | Kind::Win32Shims { .. }
-                | Kind::Dosbox { .. } => None,
+                | Kind::Dosbox { .. } | Kind::DosboxSetting { .. } => None,
             })
             .collect()
     });
@@ -2564,7 +2632,7 @@ mod tests {
             | Kind::Win32 { .. }
             | Kind::Win32Decrypted { .. }
             | Kind::Win32Shims { .. }
-            | Kind::Dosbox { .. } => None,
+            | Kind::Dosbox { .. } | Kind::DosboxSetting { .. } => None,
         })
     }
 
@@ -2579,7 +2647,7 @@ mod tests {
             Kind::Read { code, .. }
             | Kind::Win32 { code, .. }
             | Kind::Win32Decrypted { code, .. } => vec![(fix, code)],
-            Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } => vec![],
+            Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } | Kind::DosboxSetting { .. } => vec![],
         })
     }
 
@@ -2759,7 +2827,7 @@ mod tests {
                 Kind::Read { code, .. }
                 | Kind::Win32 { code, .. }
                 | Kind::Win32Decrypted { code, .. } => vec![code],
-                Kind::Code(_) | Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } => vec![],
+                Kind::Code(_) | Kind::SkipAtExec { .. } | Kind::Win32Shims { .. } | Kind::Dosbox { .. } | Kind::DosboxSetting { .. } => vec![],
             };
             for code in files {
                 assert!(code.data.is_empty(), "{} has data it never writes", fix.name);
