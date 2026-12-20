@@ -326,6 +326,11 @@ fn import_from(texts: &[&str], bases: &[PathBuf], name: &str, home: Option<&Path
     if !gus_set {
         imported.set("sound", "gus", "false");
     }
+    // DOSBox checks no segment limits, and games only ever played in it
+    // can run past a buffer's end without knowing (Quantum Gate's sprite
+    // code, Sophie's World, Oddballz's S3 driver in 16.7M colours): they
+    // get DOSBox's way unless `[rust-dos]` sets segment_limits.
+    imported.set("emulator", "segment_limits", "false");
     if !legacy_cycles && let Some(real) = cpu_cycles {
         let protected = cpu_cycles_protected.unwrap_or_else(|| "60000".to_string());
         let fixed = |n: &str| n.parse::<u32>().ok().map(|n| n.clamp(100, 2_000_000));
@@ -1407,6 +1412,7 @@ mod tests {
         assert_eq!(get("machine"), Some("svga"));
         assert_eq!(get("sbtype"), Some("sb16"));
         assert_eq!(get("gus"), Some("false"), "DOSBox has no Ultrasound unless asked");
+        assert_eq!(get("segment_limits"), Some("false"), "DOSBox checks no segment limits");
         assert_eq!(get("fullscreen"), None, "a user's preference, not the game's");
         // The mounts are relative to DOSBox's directory; "cd .." on Z: goes.
         assert_eq!(imported.drives.len(), 2);
@@ -1626,6 +1632,21 @@ mod tests {
         let other = conf.replace("ambShrk", "Other");
         let imported = import(&[&other], &[PathBuf::from("/")], "Other", None);
         assert!(imported.autoexec.iter().any(|l| l == "@WIN  RUNEXIT shark16"), "{:?}", imported.autoexec);
+    }
+
+    #[test]
+    fn segment_limits_are_dosbox_s_unless_the_configuration_sets_them() {
+        let get = |conf: &str| {
+            let imported = import(&[conf], &[PathBuf::from("/")], "x", None);
+            let found = imported.settings.iter().find(|(s, k, _)| s == "emulator" && k == "segment_limits");
+            found.map(|(_, _, v)| v.clone())
+        };
+        assert_eq!(get("[autoexec]\n").as_deref(), Some("false"));
+        assert_eq!(get("[rust-dos]\nsegment_limits=true\n[autoexec]\n").as_deref(), Some("true"));
+        // The profile reads it back without a warning.
+        let text = import(&["[autoexec]\n"], &[PathBuf::from("/")], "x", None).profile_text(None);
+        let config = crate::config::parse(&text, Path::new("/"), None);
+        assert_eq!((config.segment_limits, config.warnings.len()), (Some(false), 0), "{:?}", config.warnings);
     }
 
     #[test]

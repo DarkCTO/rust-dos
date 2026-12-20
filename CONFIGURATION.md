@@ -2069,8 +2069,9 @@ order.
   only ever played in DOSBox, which never shows the bug: Quantum Gate's
   sprite code writes 12 bytes past a 128-byte buffer at start. Stack
   segments, code fetches and expand-down segments keep their checks, and
-  LSL still reports the real limit. A game's DOSBox configuration can set
-  it in `[rust-dos]`.
+  LSL still reports the real limit. A game imported from its DOSBox
+  configuration gets `false`, as DOSBox runs it, unless the configuration
+  sets it in `[rust-dos]`.
 * `idle_skip=true` (the default) lets the emulator skip the passes of a
   program's busy-wait loops up to the next timer event, and sleep
   instead of running them: a program polling the keyboard through the
