@@ -16,8 +16,8 @@ use crate::timer::CpuSpeed;
 use crate::video::shader::{CrtSettings, MAX_AMOUNT, parse_amount};
 use std::path::Path;
 
-/// The display card's True Color depth as a `win32_depth` value: 24 bits
-/// on an S3 ViRGE, 32 on the others (`Adapter::true_color_bits`).
+/// The display card's True Color depth as a `windows_color_depth` value: 24
+/// bits on an S3 ViRGE, 32 on the others (`Adapter::true_color_bits`).
 fn card_true_color(s: &Settings) -> crate::config::DesktopDepth {
     use crate::config::DesktopDepth;
     match s.machine.true_color_bits() {
@@ -26,8 +26,8 @@ fn card_true_color(s: &Settings) -> crate::config::DesktopDepth {
     }
 }
 
-/// The `win32_depth` the Windows color depth row shows: a True Color
-/// depth the card lacks is the card's own, as the built-in Windows
+/// The `windows_color_depth` the Windows color depth row shows: a True
+/// Color depth the card lacks is the card's own, as the built-in Windows
 /// gives it.
 pub(super) fn win32_depth_shown(s: &Settings) -> crate::config::DesktopDepth {
     use crate::config::DesktopDepth;
@@ -440,7 +440,18 @@ impl Item {
                 s.version_check = if on { Setting::On } else { Setting::Off };
             }),
             AlmanacAuto => on_off(|s, on| s.almanac_auto = on),
-            GameFixes => on_off(|s, on| s.game_fixes = on),
+            // On or off replaces a `game_fixes` list, which stays among the
+            // values while the settings have it.
+            GameFixes => {
+                let mut choices = on_off(|s, on| {
+                    s.game_fixes = on;
+                    s.game_fixes_only = None;
+                });
+                if s.game_fixes && s.game_fixes_only.is_some() {
+                    choices.push(s.clone());
+                }
+                choices
+            }
             KnownGoodNotice => on_off(|s, on| s.known_good_notice = on),
             Rewind => on_off(|s, on| s.rewind = on),
             RecordUi => on_off(|s, on| s.record_ui = on),

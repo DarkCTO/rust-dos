@@ -24,7 +24,7 @@ mod io;
 mod iostream;
 mod math;
 mod mbcs;
-mod startup;
+pub(super) mod startup;
 mod stdio;
 mod strftime;
 mod string;
@@ -34,6 +34,8 @@ mod undname;
 pub(super) use iostream::is_iostream;
 pub(super) use startup::split_command_line;
 pub(super) use stdio::vsnprintf;
+pub(super) use strftime::strftime;
+pub(super) use time::{localtime, time};
 
 use super::call::{self, Call};
 use super::heap::Heap;
@@ -124,6 +126,7 @@ const V_NON_RTTI_VTABLE: usize = 54;
 const V_BADIOINFO: usize = 55;
 const V_LC_TIME_C: usize = 56;
 const V_IOSTREAM: usize = 57;
+const V_CTYPE_LOCALE: usize = 58;
 
 const fn var(name: &'static str, ordinal: u16, size: u32) -> Var {
     Var {
@@ -211,6 +214,9 @@ static VARS: &[Var] = &[
     // The old iostream classes' tables of virtual base offsets and their
     // vtables (iostream.rs).
     var("iostream", 0, iostream::TABLES_SIZE),
+    // Active LC_CTYPE table pointed to by `_pctype` when not in `"C"`,
+    // leaving `_ctype` unchanged as real Windows 98 SE does.
+    var("ctype_locale", 0, 257 * 2),
 ];
 
 /// The places in the `state` variable: the application type, the
@@ -362,12 +368,12 @@ fn kernel32(cpu: &mut Cpu, name: &str, args: &[u32]) -> Option<u32> {
 }
 
 /// The string at `at`, without its 0. None if a page of it isn't there.
-fn cstr(cpu: &mut Cpu, at: u32) -> Option<Vec<u8>> {
+pub(super) fn cstr(cpu: &mut Cpu, at: u32) -> Option<Vec<u8>> {
     cstr_n(cpu, at, usize::MAX)
 }
 
 /// The string at `at`, at most `max` bytes of it.
-fn cstr_n(cpu: &mut Cpu, at: u32, max: usize) -> Option<Vec<u8>> {
+pub(super) fn cstr_n(cpu: &mut Cpu, at: u32, max: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 0x1000];
     let mut lin = at;
@@ -412,7 +418,7 @@ fn wstr_n(cpu: &mut Cpu, at: u32, max: usize) -> Option<Vec<u16>> {
 }
 
 /// `len` bytes at `at`, all of them there before any is read.
-fn bytes(cpu: &mut Cpu, at: u32, len: u32) -> Option<Vec<u8>> {
+pub(super) fn bytes(cpu: &mut Cpu, at: u32, len: u32) -> Option<Vec<u8>> {
     if !cpu.bus.guest_probe(at, len as usize, false) {
         return None;
     }
@@ -598,11 +604,11 @@ fn with_heap<T>(
 }
 
 /// A block of `size` bytes from the runtime's heap, as malloc gives them.
-fn heap_alloc(cpu: &mut Cpu, size: u32) -> Option<u32> {
+pub(super) fn heap_alloc(cpu: &mut Cpu, size: u32) -> Option<u32> {
     with_heap(cpu, |heap, memory, bus| heap.alloc(memory, bus, size)).flatten()
 }
 
-fn heap_free(cpu: &mut Cpu, at: u32) -> bool {
+pub(super) fn heap_free(cpu: &mut Cpu, at: u32) -> bool {
     with_heap(cpu, |heap, memory, bus| heap.free(memory, bus, at)).unwrap_or(false)
 }
 
@@ -705,6 +711,39 @@ const CONTROL: u16 = 0x20;
 const BLANK: u16 = 0x40;
 const HEX: u16 = 0x80;
 const ALPHA: u16 = 0x100;
+const LEADBYTE: u16 = 0x8000;
+
+/// Update `_pctype` (`V_PCTYPE`) and `__mb_cur_max` (`V_MB_CUR_MAX`) to match
+/// the active `LC_CTYPE` code page (`None` for the `"C"` locale).
+///
+/// Confirmed on Windows 98 SE (US and Japanese,
+/// `fixtures/probe-msvcrt-isleadbyte/results-win98se*-86box.txt`):
+/// - `_ctype` stays unchanged (all zero lead-byte bits).
+/// - `*_pctype` switches to a separate table for a non-`"C"` locale and
+///   switches back to `_ctype + 1` (byte offset `+2`) for `"C"`.
+/// - `__mb_cur_max` rises to `2` for a DBCS locale and stays `2` after
+///   switching back to `"C"`.
+fn update_ctype_for_locale(cpu: &mut Cpu, page: Option<super::nls::CodePage>) -> Option<()> {
+    match page {
+        Some(p) => {
+            let ctype: Vec<u8> = std::iter::once(0)
+                .chain((0..=255u8).map(|b| {
+                    let lead = if p.is_lead(b) { LEADBYTE } else { 0 };
+                    ctype_of(b) | lead
+                }))
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            put(cpu, var_at(V_CTYPE_LOCALE), &ctype)?;
+            write32(cpu, var_at(V_PCTYPE), var_at(V_CTYPE_LOCALE) + 2)?;
+            let max_bytes = read32(cpu, var_at(V_MB_CUR_MAX))?.max(p.max_char_size());
+            write32(cpu, var_at(V_MB_CUR_MAX), max_bytes)?;
+        }
+        None => {
+            write32(cpu, var_at(V_PCTYPE), var_at(V_CTYPE) + 2)?;
+        }
+    }
+    Some(())
+}
 
 fn ctype_of(c: u8) -> u16 {
     match c {

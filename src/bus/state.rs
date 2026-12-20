@@ -35,7 +35,7 @@ const POWERVR_VERSION: u16 = 1;
 const IDE_VERSION: u16 = 3;
 const FDC_VERSION: u16 = 1;
 const DPMI_VERSION: u16 = 4;
-const WIN32_VERSION: u16 = 209;
+const WIN32_VERSION: u16 = 212;
 /// The W32 versions this rust-dos loads: 136 to 184 and 189 through its
 /// own (138's
 /// have no Direct3D 9, `d3d8::D3D9_SAVED`, 139's no vertex shader of
@@ -113,14 +113,19 @@ const WIN32_VERSION: u16 = 209;
 /// no counts of loaded Win16 resources, `win16::resource::REFS_SAVED`,
 /// 206 no values that a WebBrowser control's PutProperty stored,
 /// `shdocvw::PROPERTIES_SAVED`, 207 has no sockets' WSAEventSelect,
-/// `udp::EVENT_SELECT_SAVED`, and 208 has no SETUPAPI device
-/// information sets, `setupapi::DEVICES_SAVED`.
+/// `udp::EVENT_SELECT_SAVED`, 208 has no SETUPAPI device information
+/// sets, `setupapi::DEVICES_SAVED`, and 209 has no image list
+/// `palette_adopted` flag, `comctl32::imagelist::PALETTE_ADOPTED_SAVED`.
+/// Versions through 210 lack DCs that make monochrome compatible
+/// bitmaps, `gdi32::dc::ONE_BIT_SAVED`, the colour table of the last
+/// upload, `gdi32::UPLOAD_COLORS_SAVED`, and which bitmaps nothing has
+/// drawn into, `gdi32::FRESH_SAVED`.
 /// A state saved before 136 holds the built-in Windows' stubs in RAM
 /// with traps of 16-bit ids (`FE 3E lo hi`), which this one reads as
 /// 24-bit ones (`win32::trap`): the program would call other functions
 /// than its own, so the state doesn't load. States without a Windows
 /// program running have no W32 section and load as they did.
-const WIN32_LOADS: [u16; 70] = [
+const WIN32_LOADS: [u16; 72] = [
     136,
     137,
     138,
@@ -190,6 +195,8 @@ const WIN32_LOADS: [u16; 70] = [
     206,
     207,
     208,
+    209,
+    210,
     WIN32_VERSION,
 ];
 const NET_VERSION: u16 = 2;
@@ -221,6 +228,7 @@ const KEY_QUEUE_VERSION: u16 = 2;
 const RTC_ALARM_VERSION: u16 = 1;
 const TYPEMATIC_VERSION: u16 = 1;
 const FRAME_CAP_VERSION: u16 = 1;
+const GAME_FIXES_VERSION: u16 = 1;
 
 /// Save or load each of a list of fields.
 /// Each field is labelled with its name, for comparing states part by
@@ -316,7 +324,9 @@ impl Bus {
             opl,
             sb,
             game_fixes: _,
+            game_fixes_only: _,
             game_fixes_off: _,
+            game_fixes_applied,
             read_fixes: _,
             isapnp,
             mpu,
@@ -353,6 +363,7 @@ impl Bus {
             boot_cdrom: _,
             idle_hint: _,
             yielded: _,
+            charged: _,
             disk_notices: _,
             // Worked out again after a load.
             sb_irq: _,
@@ -621,6 +632,14 @@ impl Bus {
         // section of its own, on every machine, so states saved before it
         // load (with the 3dfx card's, if they have one).
         w.section(b"PACE", FRAME_CAP_VERSION, |w| frame_cap.save(w));
+        // The game fixes that have applied (`Bus::game_fixes_applied`),
+        // whose patches the memory holds, by name: in a section of its
+        // own, on every machine, so states saved before it load, with
+        // none.
+        w.section(b"GFIX", GAME_FIXES_VERSION, |w| {
+            let names: Vec<String> = game_fixes_applied.iter().map(|n| n.to_string()).collect();
+            names.save(w);
+        });
         // A PowerVR card, likewise.
         if let Some(powervr) = powervr {
             w.section(b"PVR ", POWERVR_VERSION, |w| {
@@ -760,7 +779,9 @@ impl Bus {
             opl,
             sb,
             game_fixes: _,
+            game_fixes_only: _,
             game_fixes_off: _,
+            game_fixes_applied,
             read_fixes: _,
             isapnp,
             mpu,
@@ -795,6 +816,7 @@ impl Bus {
             boot_cdrom: _,
             idle_hint: _,
             yielded: _,
+            charged: _,
             disk_notices: _,
             sb_irq: _,
             irq_ready: _,
@@ -1133,6 +1155,21 @@ impl Bus {
         if r.next_is(b"PACE") {
             frame_cap.load(&mut r.section(b"PACE", FRAME_CAP_VERSION)?)?;
         }
+        // The state's game fixes, once each, without those this rust-dos
+        // doesn't have; none in a state saved before they were kept.
+        game_fixes_applied.clear();
+        if r.next_is(b"GFIX") {
+            let mut names: Vec<String> = Vec::new();
+            names.load(&mut r.section(b"GFIX", GAME_FIXES_VERSION)?)?;
+            for fix in names
+                .iter()
+                .filter_map(|name| crate::game_fixes::by_name(name))
+            {
+                if !game_fixes_applied.contains(&fix.name) {
+                    game_fixes_applied.push(fix.name);
+                }
+            }
+        }
         match (r.next_is(b"PVR "), powervr) {
             (true, Some(powervr)) => {
                 let mut section = r.section(b"PVR ", POWERVR_VERSION)?;
@@ -1425,7 +1462,7 @@ mod tests {
         (69, 0x0328_CB26_D841_A2ED), // Win32's serial ports, merged with 63's and 67's
         (71, 0x0DD2_950E_C2FB_1628), // copy-on-write views paged, pages held for a fault
         (72, 0x0DD2_950E_C2FB_1628), // the fonts of files AddFontResource added
-        (73, 0x2412_6CA7_250D_4193), // the desktop's own size, `win32_desktop`
+        (73, 0x2412_6CA7_250D_4193), // the desktop's own size, `windows_resolution`
         (74, 0x6C70_EAD3_11EB_EDB6), // MMSYSTEM's headers keep lpData, callbacks
         (75, 0x9B62_A189_49CB_DB03), // DDEML's 16-bit copies, user handles and transactions
         (76, 0xF698_DBEB_B887_D533), // DirectPlay 8's objects
@@ -1554,6 +1591,9 @@ mod tests {
         (207, 0x047B_4F9E_13C6_4228), // the values WebBrowser's PutProperty stored
         (208, 0x48CA_6C51_B9F8_E1BA), // sockets' WSAEventSelect
         (209, 0x7CBB_5E19_7624_C4F1), // SETUPAPI's device information sets
+        (210, 0x9BC1_15EC_BA59_F796), // image lists' adopted-palette flag
+        (211, 0x3D4E_D180_2113_8B64), // 1-bit DCs, the last upload's colors, fresh bitmaps
+        (212, 0x9F73_3CB3_A8BD_9427), // protected-mode CR4 saved across real-mode calls
     ];
 
     /// The text between the parentheses of `macro_name!(...)` at `from`.

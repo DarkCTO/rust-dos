@@ -242,6 +242,11 @@ rust-dos.conf` records the settings it was validated with, so that a
 start that finds them changed warns of it, and the settings window can
 put them back. See [Game metadata](CONFIGURATION.md#game-metadata).
 
+In `rust-dos.meta`, the optional `[game]` entries `developer=id Software`
+and `release_date=1991` give the game's developer and release year. Use
+`release_date=1991-12` or `release_date=1991-12-15` if you know the month
+or day. The `author` in `[configuration]` is who made the configuration.
+
 Without a `rust-dos.conf`, a zip or 7z archive still works: it becomes C:
 and its single program starts, with the default settings. A folder needs
 the `rust-dos.conf` to count as a package; without it, a dropped folder is
@@ -258,9 +263,11 @@ equivalent for (CPU speed, memory, video card, sound cards, MIDI,
 joystick, network), the drives its `[autoexec]` mounts, with paths taken
 from the package's root, and its commands. A configuration beside the
 package can be only an `[autoexec]` section. The package is C: before
-the commands run, so they can move it (`REMOUNT C D`), make one of its folders C: (`REMOUNT C X`,
-then `SUBST C: X:\GAME`) or mount another C:. What doesn't come across
-goes to the log. A folder with a `dosbox.conf` is imported the same way.
+the commands run. If D: is free, `REMOUNT C D` moves the package there.
+Then `SUBST C: D:\GAME` makes its `GAME` folder C:, or you can mount
+another C:. Use `C:` to switch back to that drive. What doesn't come
+across goes to the log. A folder with a `dosbox.conf` is imported the
+same way.
 
 **CONFIG -SET in a batch file.** A launcher that sets up the machine for
 the choice made in its menu with DOSBox's `CONFIG -set "section

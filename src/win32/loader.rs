@@ -110,7 +110,7 @@ pub(crate) const DATAFILE: u32 = 0x04;
 pub(super) const UNRESOLVED: u32 = 0x08;
 pub(super) const ATTACHED: u32 = 0x10;
 pub(super) const NO_THREAD_CALLS: u32 = 0x20;
-/// A DLL of the folder the `win32_dlls` setting names, guest code
+/// A DLL of the folder the `windows_dll_folder` setting names, guest code
 /// (`guest_file`): the functions it imports that the built-in DLLs lack
 /// fail where it calls them, rather than ending the program.
 pub(super) const GUEST: u32 = 0x40;
@@ -763,6 +763,20 @@ fn find_file(l: &Loader, name: &str, file: &str) -> Option<String> {
     search_path(l, file)
 }
 
+/// A bare name reuses the most recently loaded module, even when it
+/// came from a folder outside the search path. Otherwise keep a copy
+/// installed by the application ahead of the partial built-in runtime.
+fn use_mfc42_fallback(l: &Loader, name: &str, has_path: bool, datafile: bool) -> bool {
+    if !has_path
+        && let Some(m) = l.process.modules.iter().rev().find(|m| {
+            m.name.eq_ignore_ascii_case("MFC42.DLL") && (datafile || m.flags & DATAFILE == 0)
+        })
+    {
+        return m.flags & BUILTIN != 0;
+    }
+    find_file(l, name, "MFC42.DLL").is_none_or(|p| l.bus.disk.is_system_entry(&p))
+}
+
 /// Whether `name` is a relative path with a folder in it, such as
 /// `mPlugins\Basic.x32`, which Windows 98 searches for: no drive, no
 /// root, a separator, and a first folder other than `.` or `..`. A path
@@ -794,7 +808,12 @@ fn search_path(l: &Loader, relative: &str) -> Option<String> {
     dirs.into_iter()
         .filter(|d| !d.is_empty())
         .map(|d| join(&d, relative))
-        .find(|p| disk.is_file(p))
+        // The fallback must not hide a DLL later in the search path.
+        .find(|p| {
+            let fallback = relative == super::iphlpapi::DLL.name
+                || relative.eq_ignore_ascii_case(super::mfc42::DLL.name);
+            disk.is_file(p) && (!fallback || !disk.is_system_entry(p))
+        })
         .and_then(|p| disk.qualify_path(&p))
 }
 
@@ -987,7 +1006,7 @@ pub(super) fn load_module(
             )
         } else if from_windows_98(&file) {
             format!(
-                "{} needs {}, a DLL of Windows 98: win32_version=98 has it.",
+                "{} needs {}, a DLL of Windows 98: windows_version=98 has it.",
                 importer, name
             )
         } else {
@@ -1004,9 +1023,22 @@ pub(super) fn load_module(
     // A built-in DLL, by its name alone or in the system directory. Under
     // Windows 98 SE one that isn't in the process is mapped as data from
     // its file (`builtin_as_data`).
-    if let Some(index) = builtin_for(l.bus, &file)
-        && (!has_path || in_system)
-    {
+    // A supplied IPHLPAPI can have other exports. For a bare name,
+    // let the normal lookup below reuse a copy loaded by full path,
+    // even from outside the search path.
+    let builtin = builtin_for(l.bus, &file).filter(|_| {
+        if file == super::mfc42::DLL.name {
+            return use_mfc42_fallback(l, name, has_path, datafile);
+        }
+        if file != super::iphlpapi::DLL.name {
+            return true;
+        }
+        if !has_path && l.process.module(&file).is_some() {
+            return false;
+        }
+        find_file(l, name, &file).is_none_or(|p| l.bus.disk.is_system_entry(&p))
+    });
+    if let Some(index) = builtin.filter(|_| !has_path || in_system) {
         let attached = l
             .process
             .modules
@@ -1042,8 +1074,8 @@ pub(super) fn load_module(
         return Ok(m.base);
     }
 
-    // On the disks, or else in the `win32_dlls` folder, as if it were
-    // in the system directory.
+    // On the disks, or else in the `windows_dll_folder` folder, as if it
+    // were in the system directory.
     let (path, bytes, guest) = match find_file(l, name, &file) {
         Some(path) => {
             let bytes = read_file(l.bus, &path).ok_or_else(not_found)?;
@@ -1280,17 +1312,20 @@ fn load_builtin(l: &mut Loader, index: usize, flags: u32) -> Option<u32> {
 /// imports, for `l`, as its import table names them: the built-in DLLs
 /// and the system directory's forwarder files (CRTDLL.DLL) among them.
 /// One that isn't built in is looked for as any import is, along the
-/// search path and in the `win32_dlls` folder, and loaded if it is
+/// search path and in the `windows_dll_folder` folder, and loaded if it is
 /// there. One found nowhere (NETBIOS.DLL, WS2HELP.DLL), or that fails
 /// to load, is left out (`load_or_undo`), where Windows would have it.
 /// Under Windows 95 and the first edition of Windows 98, whose DLLs'
-/// imports haven't been read yet (#4102), none. The bases of those it
-/// loaded.
+/// imports haven't been read yet (#4102), only the dependencies of
+/// MFC42. The fallback models the same redistributable on all three
+/// versions and shares MSVCRT's heap. Returns the bases it loaded.
 fn load_system_imports(l: &mut Loader, index: usize) -> Vec<u32> {
-    if !super::system_imports::applies(super::version::shown(&l.bus.win32)) {
+    let dll = stubs::DLLS[index];
+    if dll.name != "MFC42.DLL"
+        && !super::system_imports::applies(super::version::shown(&l.bus.win32))
+    {
         return Vec::new();
     }
-    let dll = stubs::DLLS[index];
     l.importing.push(index);
     let mut deps = Vec::new();
     for &name in super::system_imports::of(dll.name) {
@@ -1300,6 +1335,19 @@ fn load_system_imports(l: &mut Loader, index: usize) -> Vec<u32> {
         }
         if let Some(base) = load_or_undo(l, name, dll.name) {
             deps.push(base);
+        }
+    }
+    if dll.name == super::iphlpapi::DLL.name {
+        // The extra built-ins that the probe found at run time.
+        // Only load built-ins directly here. Their own imports use
+        // normal lookup, so WININET can load a supplied SHLWAPI.
+        for name in ["WININET.DLL", "WSOCK32.DLL"] {
+            if let Some(i) = builtin_for(l.bus, name)
+                && !l.importing.contains(&i)
+                && let Some(base) = load_builtin(l, i, 0)
+            {
+                deps.push(base);
+            }
         }
     }
     l.importing.pop();
@@ -1487,7 +1535,7 @@ fn bind_imports(
                     // Windows 95 says no more, but the setting that has
                     // the function is worth naming.
                     let hint = if withheld {
-                        " It is a Windows 98 function: win32_version=98 has it."
+                        " It is a Windows 98 function: windows_version=98 has it."
                     } else {
                         ""
                     };
@@ -1568,7 +1616,7 @@ fn open_import_pages(
 }
 
 /// The built-in DLL the module `file` (as `module_file_name` gives it)
-/// names. With the `win32_dlls` setting, UCRT's ucrtbase.dll and
+/// names. With the `windows_dll_folder` setting, UCRT's ucrtbase.dll and
 /// api-ms-win-crt-*.dll are MSVCRT.DLL and KERNELBASE.DLL is KERNEL32.DLL,
 /// which Wine's DLLs import; a DLL the setting replaces, which the folder
 /// has, isn't. Nor is GLU32.DLL when the folder has one and the setting
@@ -1588,7 +1636,13 @@ pub(super) fn builtin_for(bus: &Bus, file: &str) -> Option<usize> {
         let replaced = |stem: &str| win32.guest_replace.iter().any(|s| s == stem);
         let on_guest_gl =
             stem == "glu32" && replaced("opengl32") && guest_file(bus, "OPENGL32.DLL").is_some();
-        if (replaced(&stem) || on_guest_gl) && guest_file(bus, file).is_some() {
+        // The fallback shares the built-in CRT heap. Do not mix it
+        // with a separately configured allocator.
+        if stem == "mfc42" && replaced("msvcrt") && guest_file(bus, "MSVCRT.DLL").is_some() {
+            return None;
+        }
+        let fallback = file == super::iphlpapi::DLL.name || stem == "mfc42";
+        if (fallback || replaced(&stem) || on_guest_gl) && guest_file(bus, file).is_some() {
             return None;
         }
         match stem.as_str() {
@@ -1630,12 +1684,13 @@ fn from_windows_98(file: &str) -> bool {
         super::shdocvw::DLL.name,
         super::setupapi::DLL.name,
         super::wintrust::DLL.name,
+        super::iphlpapi::DLL.name,
     ]
     .contains(&file)
 }
 
-/// The DLL `file` in the host folder the `win32_dlls` setting names,
-/// whatever the case of its name there.
+/// The DLL `file` in the host folder the `windows_dll_folder` setting
+/// names, whatever the case of its name there.
 pub(super) fn guest_file(bus: &Bus, file: &str) -> Option<std::path::PathBuf> {
     let folder = bus.win32.guest_dlls.as_ref()?;
     std::fs::read_dir(folder)
@@ -1646,7 +1701,7 @@ pub(super) fn guest_file(bus: &Bus, file: &str) -> Option<std::path::PathBuf> {
         .filter(|path| path.is_file())
 }
 
-/// The import library of the DLL `dll` in the `win32_dlls` folder
+/// The import library of the DLL `dll` in the `windows_dll_folder` folder
 /// ("lib<name>.a", as Wine's i386-windows folder has one for each of its
 /// DLLs), or nothing.
 fn import_library(bus: &Bus, dll: &str) -> Vec<u8> {
@@ -2016,8 +2071,24 @@ pub(super) fn release(process: &mut Process, base: u32, freed: &mut Vec<u32>) {
         return;
     }
     let deps = module.deps.clone();
+    let ip_helper = module.flags & BUILTIN != 0 && module.name == super::iphlpapi::DLL.name;
     freed.push(base);
     for dep in deps {
+        // On the last FreeLibrary of IPHLPAPI, the network modules
+        // stay and the CRT still owns the filter. Keep one process
+        // lifetime hold, even over reloads. This also keeps their
+        // imports loaded. Only built-ins get the hold directly.
+        // See tests/win32/data/getadaptersinfo/load.txt.
+        if ip_helper
+            && let Some(m) = process.modules.iter_mut().find(|m| m.base == dep)
+            && m.flags & BUILTIN != 0
+            && matches!(
+                m.name.as_str(),
+                "WS2_32.DLL" | "WININET.DLL" | "WSOCK32.DLL" | "MSVCRT.DLL"
+            )
+        {
+            m.flags |= STATIC;
+        }
         release(process, dep, freed);
     }
 }
@@ -2097,8 +2168,8 @@ mod tests {
     }
 
     /// The built-in GLU32 draws through the built-in OPENGL32, so an
-    /// OPENGL32 from the `win32_dlls` folder takes the folder's GLU32
-    /// with it, when the folder has one.
+    /// OPENGL32 from the `windows_dll_folder` folder takes the folder's
+    /// GLU32 with it, when the folder has one.
     #[test]
     fn glu32_follows_a_replaced_opengl32() {
         let dir = std::env::temp_dir().join(format!("rust-dos-glu-{}", std::process::id()));

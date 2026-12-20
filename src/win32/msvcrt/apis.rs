@@ -545,7 +545,7 @@ pub static APIS: &[Api] = &[
     cdecl("_kbhit", 314, 0, io::kbhit),
     cdecl("_getch", 248, 0, stdio::getchar),
     cdecl("?terminate@@YAXXZ", 46, 0, startup::terminate),
-    // UCRT's, for ucrtbase.dll's imports (the win32_dlls setting).
+    // UCRT's, for ucrtbase.dll's imports (the windows_dll_folder setting).
     cdecl("__acrt_iob_func", 767, 1, stdio::acrt_iob_func),
     cdecl("__stdio_common_vsprintf", 768, 7, stdio::stdio_common_vsprintf),
     cdecl("__stdio_common_vswprintf", 769, 7, stdio::stdio_common_vswprintf),
@@ -758,4 +758,5 @@ pub static APIS: &[Api] = &[
         conv: Conv::Code(startup::CHKESP),
         handler: stubs::never_a_trap,
     },
+    cdecl("isleadbyte", 630, 1, string::isleadbyte),
 ];
