@@ -548,7 +548,7 @@ pub struct DiskImage {
     /// further than the journal (`offer_replacement`).
     replacement: RefCell<Option<SavedDisk>>,
     /// The game fix whose bytes its reads see patched
-    /// (`game_fixes::Kind::DiskImage`), while a booted system runs.
+    /// (`game_fixes::Kind::DiskImageAtRead`), while a booted system runs.
     game_fix: Cell<Option<&'static crate::game_fixes::Fix>>,
 }
 
@@ -1203,7 +1203,7 @@ fn hard_disk_geometry(boot: &[u8], sectors: u64, stated: Option<Chs>) -> Chs {
 mod tests {
     use super::*;
 
-    /// A fix of `game_fixes::Kind::DiskImage` patches what a read of its
+    /// A fix of `game_fixes::Kind::DiskImageAtRead` patches what a read of its
     /// image gets, once it is set on the image, and only where the bytes
     /// are still as shipped: what the system writes reads back, and the
     /// image file isn't changed. Another image of the name isn't the game's.
@@ -1212,7 +1212,7 @@ mod tests {
         use crate::game_fixes::{Kind, by_name};
         use std::io::{Read, Seek, SeekFrom, Write};
         let fix = by_name("masque-solitaire-cd-label").unwrap();
-        let Kind::DiskImage { image, size, code } = fix.kind else { panic!("not a disk image fix") };
+        let Kind::DiskImageAtRead { image, size, code } = fix.kind else { panic!("not a disk image fix") };
         let dir = crate::test_dir::path("diskimage-game-fix");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

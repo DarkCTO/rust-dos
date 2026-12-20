@@ -177,7 +177,7 @@ pub fn power_on(cpu: &mut Cpu, unit: u8) {
     cpu.bus.boot = Some(BootState { unit, ..Default::default() });
     // Its states and rewind take its disks back with its memory.
     cpu.bus.disk.keep_journals(true);
-    // Fixes for games installed on the disks (`game_fixes::Kind::DiskImage`).
+    // Fixes for games installed on the disks (`game_fixes::Kind::DiskImageAtRead`).
     cpu.bus.attach_disk_image_fixes();
 
     // The BIOS's vector table and data area.
