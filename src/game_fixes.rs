@@ -12,7 +12,8 @@
 //! `File` DOS reads, a `DiskImage` a booted system reads, the program's
 //! `Shims`, or `Skip` for a program not run), then when (`AtLoad`,
 //! `AtRead`, `AtExec`, `AtSoundReset`, `AfterDecrypt`). [`Kind::Shims`]
-//! alone has no when: a program has its shims for as long as it runs. A new kind follows the same pattern.
+//! alone has no when: a program has its shims for as long as it runs. A
+//! new kind follows the same pattern.
 //!
 //! - [`Kind::MemoryAtSoundReset`]: code bytes in conventional memory,
 //!   patched in place. The check runs when a program starts a reset of
