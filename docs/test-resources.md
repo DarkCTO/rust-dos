@@ -59,9 +59,15 @@ A program's folder holds:
   removing one can change a scene's later results. Compare results only
   between runs with the same `[autoexec]`, and after a change to it, make
   the expected results again. A scene on the built-in Windows sets
-  `win32_desktop` to the size it was recorded at, since the default can
+  `windows_resolution` to the size it was recorded at, since the default can
   change: those recorded while the desktop started at 640x480 (98 and 98 SE
-  before #4081, 95 until after 1.10.2) set `640x480`.
+  before #4081, 95 until after 1.10.2) set `640x480`. A configuration for
+  a game that has a game fix (`src/game_fixes.rs`) lists the fixes the
+  scene takes in `[emulator]` (`game_fixes=name,name`, or
+  `game_fixes=none`), so that a new fix for the game changes its results
+  only once someone adds the fix to the list. The run then stops at an
+  unknown name, and the log has a line for a listed fix whose program
+  starts without being the file the fix is for.
 - `<scene>.plan.json`: the input from power-on, for a `--deterministic` run
   with a fixed `--cycles` and `--start-time`. Its stops are at fixed
   emulated times, at breakpoints, or a time after a wait for the machine
@@ -449,7 +455,7 @@ The runner has to:
   have one. Its `--workers-differ` compares a run with 0 and one with
   the default of the same program, and lets nothing else differ. Two
   runs with the default can have used different numbers of workers;
-- fix the fonts outside deterministic mode, where `win32_fonts=auto` also
+- fix the fonts outside deterministic mode, where `windows_fonts=auto` also
   reads the host's. There, the copy sets `liberation`, or the folder of
   the fonts that the scene uses, which is an argument;
 - take a plan's paths as relative: what it reads to the plan's folder,

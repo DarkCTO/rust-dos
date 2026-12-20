@@ -2096,9 +2096,9 @@ impl Cpu {
         // The loops of a program that ends here get their summaries.
         crate::win32::trace::flush(self);
         self.bus.win32.reset();
-        // Under win32=auto the built-in Windows' files go with its last
-        // program, also when the frontend closed it or it aborted, which
-        // don't pass through win32::process_ended.
+        // Under builtin_windows=auto the built-in Windows' files go with
+        // its last program, also when the frontend closed it or it aborted,
+        // which don't pass through win32::process_ended.
         crate::win32::dll_files::sync(&mut self.bus);
         // The addresses of its values mean nothing to the next program.
         self.bus.freezes.clear();
@@ -2232,7 +2232,7 @@ impl Cpu {
         };
         self.bus.log_string(&format!("[BATCH] Starting {} ({} bytes)", filename, bytes.len()));
         // A batch file is read as DOS reads a file a fix of
-        // `game_fixes::Kind::Read` is for.
+        // `game_fixes::Kind::FileAtRead` is for.
         if self.bus.game_fixes
             && let Some(fix) = crate::game_fixes::read_fix(filename, &bytes).filter(|&fix| self.bus.game_fix_enabled(fix))
         {
@@ -2396,6 +2396,7 @@ impl Cpu {
     /// The program file `bytes`, read from `filename`, as a game fix
     /// patches it before it loads, or None when no fix applies.
     fn patch_at_load(&mut self, filename: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+        self.bus.log_listed_misses(crate::game_fixes::Start::Dos, filename, bytes);
         if !self.bus.game_fixes {
             return None;
         }
@@ -2410,6 +2411,7 @@ impl Cpu {
             "[game fix] {}: {} ({}): {} patched as it loads",
             fix.name, fix.game, fix.reason, filename
         ));
+        self.bus.game_fix_applied(fix.name);
         Some(patched)
     }
 

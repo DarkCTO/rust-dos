@@ -552,7 +552,7 @@ fn without_the_built_in_windows_the_dos_stub_runs() {
     // A notice says why, and how to turn it on.
     let (title, detail) = cpu.bus.notices.last().expect("a notice");
     assert_eq!(title, "T.EXE is a Windows program");
-    assert_eq!(detail, "The built-in Windows is off: set win32=auto");
+    assert_eq!(detail, "The built-in Windows is off: set builtin_windows=auto");
 }
 
 /// The built-in Windows' system files are in `C:\WINDOWS\SYSTEM`.
@@ -560,10 +560,10 @@ fn windows_files_shown(cpu: &Cpu) -> bool {
     cpu.bus.disk.is_system_entry("C:\\WINDOWS\\SYSTEM\\KERNEL32.DLL")
 }
 
-/// On demand (`win32=auto`), the machine is plain DOS, with nothing of the
-/// built-in Windows in `C:\WINDOWS`, until DOS loads a Windows program;
-/// the built-in Windows then starts for it with a notice, and goes again
-/// once it has ended.
+/// On demand (`builtin_windows=auto`), the machine is plain DOS, with
+/// nothing of the built-in Windows in `C:\WINDOWS`, until DOS loads a
+/// Windows program; the built-in Windows then starts for it with a notice,
+/// and goes again once it has ended.
 #[test]
 fn on_demand_the_built_in_windows_starts_for_a_windows_program_and_goes_after_it() {
     let mut cpu = Cpu::new(scratch("auto", &[("T.EXE", hello(BASE, false))]));
@@ -576,7 +576,7 @@ fn on_demand_the_built_in_windows_starts_for_a_windows_program_and_goes_after_it
     cpu.load_shell();
     assert!(cpu.load_executable("T.EXE", None));
     let starts = "The built-in Windows starts for T.EXE";
-    assert_eq!(cpu.bus.notices, [(starts.to_string(), "On demand: win32=auto".to_string())]);
+    assert_eq!(cpu.bus.notices, [(starts.to_string(), "On demand: builtin_windows=auto".to_string())]);
     // Its files are there while the program runs. The program is short,
     // so the check is made before each of its instructions.
     struct Seen(bool);
@@ -688,7 +688,7 @@ fn are_file_apis_ansi_follows_set_file_apis_to_oem_and_ansi() {
 /// for view 11, and ends with the camera's distance / 4096.
 fn td4_intro_camera(fixes: bool, track: u32, frames: u32) -> u8 {
     use rust_dos::game_fixes::{Kind, by_name};
-    let Kind::Win32 {
+    let Kind::Win32ProgramAtLoad {
         program,
         size,
         code,
@@ -918,7 +918,7 @@ impl Default for Carma2Run {
 fn carma2_watch_toggle(run: Carma2Run) -> Carma2Toggle {
     let v = run.version;
     use rust_dos::game_fixes::{Kind, by_name};
-    let Kind::Win32Decrypted {
+    let Kind::Win32ProgramAfterDecrypt {
         program,
         size,
         code,
@@ -1244,7 +1244,7 @@ impl Default for Fa18Hat {
 /// with the test's result.
 fn fa18_hat_pressed(hat: Fa18Hat) -> bool {
     use rust_dos::game_fixes::{Kind, by_name};
-    let Kind::Win32Decrypted {
+    let Kind::Win32ProgramAfterDecrypt {
         program,
         size,
         code,
@@ -1402,7 +1402,7 @@ struct StratFrame {
 /// (004E4780) found B pressed, for a frame's steps by any of them.
 fn stratosphere_presses(test: &str, fixes: bool, frames: &[StratFrame]) -> u8 {
     use rust_dos::game_fixes::{Kind, by_name};
-    let Kind::Win32 {
+    let Kind::Win32ProgramAtLoad {
         program,
         size,
         code,
@@ -1699,7 +1699,7 @@ enum Descriptor {
 /// as the game's does when nothing is free.
 fn cyberswine_texture_search(fixes: bool, ring: &[Descriptor]) -> Option<u8> {
     use rust_dos::game_fixes::{Kind, by_name};
-    let Kind::Win32 {
+    let Kind::Win32ProgramAtLoad {
         program,
         size,
         code,
@@ -1859,7 +1859,7 @@ fn cyberswine_s_player_takes_the_first_of_a_free_and_a_lost_descriptor() {
 /// 16 the list's count is 0.
 fn fur_fighters_pool_reset(fixes: bool, node: bool) -> u8 {
     use rust_dos::game_fixes::{Kind, by_name};
-    let Kind::Win32 {
+    let Kind::Win32ProgramAtLoad {
         program,
         size,
         code,
@@ -2027,7 +2027,7 @@ fn fur_fighters_pool_reset_empties_the_effect_list_first() {
 /// what the program printed.
 fn hardcore_4x4_quit_fade(fixes: bool, count: u32) -> (u8, String) {
     use rust_dos::game_fixes::{Kind, by_name};
-    let Kind::Win32 {
+    let Kind::Win32ProgramAtLoad {
         program,
         size,
         code,
@@ -9958,6 +9958,119 @@ fn a_timer_interrupt_in_level_0_code_returns_to_it() {
             assert_eq!(cpu.errorlevel, 42, "{}: {}", what, printed(&cpu));
         }
     }
+}
+
+/// Windows 98 SE accepts the current process ID and ignores a false
+/// callback result. See tests/win32/data/enumerate-loaded-modules.
+#[test]
+fn enumerate_loaded_modules_visits_the_program_even_after_a_false_return() {
+    let imports: &[(&str, &[&str])] = &[
+        ("IMAGEHLP.DLL", &["EnumerateLoadedModules"]),
+        (
+            "KERNEL32.DLL",
+            &[
+                "ExitProcess",
+                "GetLastError",
+                "GetCurrentProcessId",
+                "GetCurrentProcess",
+                "SetLastError",
+                "GetModuleHandleA",
+                "GetProcAddress",
+            ],
+        ),
+    ];
+    let mut data = vec![0; 8];
+    data.extend_from_slice(b"IMAGEHLP.DLL\0");
+    let exe = program(BASE, false, imports, &data, |a, l| {
+        let mut after = a.create_label();
+        let mut wrong = a.create_label();
+        a.call(after)?;
+        // The callback checks its context and records the executable.
+        a.cmp(dword_ptr(esp + 16), 42)?;
+        a.jne(wrong)?;
+        // Match every reported base and PE SizeOfImage.
+        a.push(dword_ptr(esp + 4))?;
+        a.call(l.import(6))?;
+        a.test(eax, eax)?;
+        a.je(wrong)?;
+        a.cmp(eax, dword_ptr(esp + 8))?;
+        a.jne(wrong)?;
+        a.mov(ecx, dword_ptr(eax + 0x3c))?;
+        a.mov(edx, dword_ptr(eax + ecx + 0x50))?;
+        a.cmp(edx, dword_ptr(esp + 12))?;
+        a.jne(wrong)?;
+        a.inc(dword_ptr(l.at(0)))?;
+        a.cmp(dword_ptr(esp + 8), BASE as i32)?;
+        let mut done = a.create_label();
+        a.jne(done)?;
+        // No dynamic modules here. The executable precedes imports.
+        a.cmp(dword_ptr(l.at(0)), 1)?;
+        a.jne(wrong)?;
+        a.mov(eax, dword_ptr(esp + 4))?;
+        a.cmp(dword_ptr(eax), i32::from_le_bytes(*b"T.EX"))?;
+        a.jne(wrong)?;
+        a.cmp(word_ptr(eax + 4), b'E' as i32)?;
+        a.jne(wrong)?;
+        a.inc(dword_ptr(l.at(4)))?;
+        a.set_label(&mut done)?;
+        a.push(54321)?;
+        a.call(l.import(5))?;
+        a.xor(eax, eax)?;
+        a.ret_1(16)?;
+        a.set_label(&mut after)?;
+        a.pop(esi)?;
+        // The name and ordinal 4 must resolve to the same entry.
+        a.push(l.at(8) as i32)?;
+        a.call(l.import(6))?;
+        a.push(4)?;
+        a.push(eax)?;
+        a.call(l.import(7))?;
+        a.cmp(eax, l.import(0))?;
+        a.jne(wrong)?;
+        for source in [Some(4), None, Some(3)] {
+            let pseudo = source == Some(4);
+            a.push(12345)?;
+            a.call(l.import(5))?;
+            a.mov(dword_ptr(l.at(0)), 0)?;
+            a.mov(dword_ptr(l.at(4)), 0)?;
+            a.push(42)?;
+            a.push(esi)?;
+            if let Some(index) = source {
+                a.call(l.import(index))?;
+                a.push(eax)?;
+            } else {
+                a.push(0)?;
+            }
+            a.call(l.import(0))?;
+            a.cmp(eax, 1)?;
+            a.jne(wrong)?;
+            a.call(l.import(2))?;
+            a.cmp(eax, if pseudo { 87 } else { 0 })?;
+            a.jne(wrong)?;
+            a.cmp(dword_ptr(l.at(4)), if pseudo { 0 } else { 1 })?;
+            a.jne(wrong)?;
+            a.cmp(dword_ptr(l.at(0)), 0)?;
+            if pseudo {
+                a.jne(wrong)?;
+            } else {
+                a.cmp(dword_ptr(l.at(0)), 3)?;
+                a.jb(wrong)?;
+            }
+        }
+        a.push(42)?;
+        a.call(l.import(1))?;
+        a.set_label(&mut wrong)?;
+        a.push(99)?;
+        a.call(l.import(1))
+    });
+    let mut cpu = Cpu::new(scratch("enumloaded", &[("T.EXE", exe)]));
+    cpu.bus.win32.enabled = true;
+    cpu.bus.win32.version = rust_dos::config::WindowsVersion::Win98Se;
+    cpu.host_console = Some(HostConsole::default());
+    cpu.load_shell();
+    assert!(cpu.load_executable("T.EXE", None));
+    assert!(run_to_exit(&mut cpu, 200), "{}", printed(&cpu));
+    assert_eq!(cpu.errorlevel, 42, "{}", printed(&cpu));
 }
 
 /// What a debugger sees of a program whose main thread spins while a
@@ -18527,7 +18640,7 @@ fn a_program_formats_text_and_enumerates_locales() {
             a.cmp(dword_ptr(l.at(0x60)), 0x0078_2D35)?;
             a.sete(al)?;
             a.and(bl, al)?;
-            // Every locale of win32_locale, then TRUE. The call over
+            // Every locale of windows_locale, then TRUE. The call over
             // the callback pushes its address, the first argument.
             let mut enumerate = a.create_label();
             a.push(1)?;
@@ -30810,7 +30923,7 @@ fn guest_opengl32() -> Vec<u8> {
 
 /// GDI32's pixel format functions and SwapBuffers go to the wgl
 /// functions of an OPENGL32.DLL that replaces the built-in one
-/// (`win32_dlls_replace`), as Windows' GDI32 calls the loaded
+/// (`windows_replaced_dlls`), as Windows' GDI32 calls the loaded
 /// OpenGL32's, with the caller's arguments and stack. A call from that
 /// DLL itself gets GDI32's own answer (no format on a DC of no window),
 /// not its own function again.
@@ -30863,16 +30976,16 @@ fn gdi32s_pixel_formats_go_to_a_guest_opengl32() {
     assert_eq!(code, 0x7F, "the checks that failed: {:07b} {out}", !code & 0x7F);
 }
 
-/// Run `exe` with `guest_opengl32` as the `win32_dlls` folder's
+/// Run `exe` with `guest_opengl32` as the `windows_dll_folder` folder's
 /// OPENGL32.DLL, which replaces the built-in one: its exit code and what
 /// it printed.
 fn run_with_guest_opengl32(name: &str, exe: Vec<u8>) -> (u8, String) {
     run_with_guest_dll(name, exe, "OPENGL32.DLL", guest_opengl32(), true)
 }
 
-/// Run `exe` with `dll` as the `win32_dlls` folder's DLL `file`, which
-/// with `replace` replaces the built-in one of its name: its exit code
-/// and what it printed.
+/// Run `exe` with `dll` as the `windows_dll_folder` folder's DLL `file`,
+/// which with `replace` replaces the built-in one of its name: its exit
+/// code and what it printed.
 fn run_with_guest_dll(
     name: &str,
     exe: Vec<u8>,
@@ -33062,7 +33175,7 @@ fn an_oledlg_function_not_written_ends_the_program_naming_it() {
 
 /// A function of OLEPRO32.DLL that isn't written yet and returns an
 /// HRESULT fails with E_NOTIMPL when guest code (a DLL of the
-/// `win32_dlls` folder) calls it, popping its arguments: 0 would be
+/// `windows_dll_folder` folder) calls it, popping its arguments: 0 would be
 /// S_OK, and the caller would use the class object it didn't get.
 #[test]
 fn an_olepro32_function_not_written_fails_guest_code_with_e_notimpl() {
@@ -36379,4 +36492,153 @@ fn alloc_console_gives_a_gui_program_the_console_s_standard_handles() {
     let (code, text) = run("gui_alloc_console", image);
     assert_eq!(code, 0xFF, "{text}");
     assert!(text.contains('x'), "{text}");
+}
+
+/// See the Windows 98 SE run in tests/win32/data/getadaptersinfo/prb.txt.
+#[test]
+fn get_adapters_info_sizes_then_fills_the_disconnected_adapter() {
+    let imports: &[(&str, &[&str])] = &[
+        ("IPHLPAPI.DLL", &["GetAdaptersInfo"]),
+        ("KERNEL32.DLL", &["ExitProcess", "SetLastError", "GetLastError"]),
+    ];
+    let exe = program(BASE, false, imports, &[0xcc; 1024], |a, l| {
+        let mut wrong = a.create_label();
+        let size = l.at(0);
+        let buf = l.at(4);
+        for (i, room) in [0, 639, 640, 800].into_iter().enumerate() {
+            a.mov(edi, buf as u32)?;
+            a.mov(ecx, 201)?;
+            a.mov(eax, 0xcccc_ccccu32)?;
+            a.rep().stosd()?;
+            a.mov(dword_ptr(size), room)?;
+            a.push(12345)?;
+            a.call(l.import(2))?;
+            a.push(size as i32)?;
+            a.push(if i == 0 { 0 } else { buf as i32 })?;
+            a.call(l.import(0))?;
+            a.cmp(eax, if room < 640 { 111 } else { 0 })?;
+            a.jne(wrong)?;
+            a.call(l.import(3))?;
+            a.test(eax, eax)?;
+            a.jne(wrong)?;
+            a.cmp(dword_ptr(size), room.max(640))?;
+            a.jne(wrong)?;
+            if room < 640 {
+                a.cmp(dword_ptr(buf), 0xcccc_ccccu32 as i32)?;
+                a.jne(wrong)?;
+            } else {
+                for (offset, value) in [
+                    (0, 0),
+                    (268, i32::from_le_bytes(*b"PPP ")),
+                    (412, 0x0100_0002),
+                    (512, i32::from_le_bytes(*b"255.")),
+                    (636, 0x12ce_a600),
+                    (796, if room == 800 { 0 } else { 0xcccc_ccccu32 as i32 }),
+                    (room as u64, 0xcccc_ccccu32 as i32),
+                ] {
+                    a.cmp(dword_ptr(buf + offset), value)?;
+                    a.jne(wrong)?;
+                }
+            }
+        }
+        a.push(12345)?;
+        a.call(l.import(2))?;
+        a.push(0)?;
+        a.push(buf as i32)?;
+        a.call(l.import(0))?;
+        a.cmp(eax, 87)?;
+        a.jne(wrong)?;
+        a.call(l.import(3))?;
+        a.cmp(eax, 12345)?;
+        a.jne(wrong)?;
+        a.push(42)?;
+        a.call(l.import(1))?;
+        a.set_label(&mut wrong)?;
+        a.push(99)?;
+        a.call(l.import(1))
+    });
+    let mut cpu = Cpu::new(scratch("adapters", &[("T.EXE", exe)]));
+    cpu.bus.win32.enabled = true;
+    cpu.bus.win32.version = rust_dos::config::WindowsVersion::Win98Se;
+    cpu.host_console = Some(HostConsole::default());
+    cpu.load_shell();
+    assert!(cpu.load_executable("T.EXE", None));
+    assert!(run_to_exit(&mut cpu, 200), "{}", printed(&cpu));
+    assert_eq!(cpu.errorlevel, 42, "{}", printed(&cpu));
+}
+
+/// A caller that used a supplied DLL on main must still reach exports
+/// that the built-in IPHLPAPI does not have.
+#[test]
+fn iphlpapi_defers_to_the_programs_dll_and_the_configured_dll_folder() {
+    let imports: &[(&str, &[&str])] = &[
+        ("IPHLPAPI.DLL", &["Seven"]),
+        ("KERNEL32.DLL", &["ExitProcess"]),
+    ];
+    let exe = program(BASE, false, imports, &[0; 4], |a, l| {
+        a.call(l.import(0))?;
+        a.push(eax)?;
+        a.call(l.import(1))
+    });
+    for folder in ["", "WINDOWS/SYSTEM", "WINDOWS", "DLLS"] {
+        let dir = scratch("iphlpapi_copy", &[("T.EXE", exe.clone())]);
+        let dlls = dir.join(folder);
+        fs::create_dir_all(&dlls).unwrap();
+        fs::write(dlls.join("IPHLPAPI.DLL"), seven_dll()).unwrap();
+        let mut cpu = Cpu::new(dir);
+        cpu.bus.win32.enabled = true;
+        cpu.bus.win32.version = rust_dos::config::WindowsVersion::Win98Se;
+        if folder == "DLLS" {
+            cpu.bus.win32.guest_dlls = Some(dlls);
+        }
+        cpu.host_console = Some(HostConsole::default());
+        cpu.load_shell();
+        assert!(cpu.load_executable("T.EXE", None));
+        assert!(run_to_exit(&mut cpu, 200), "{folder}: {}", printed(&cpu));
+        assert_eq!(cpu.errorlevel, 7, "{folder}: {}", printed(&cpu));
+    }
+}
+
+/// A bare name must reuse a supplied IPHLPAPI even when its folder
+/// isn't on the DLL search path. Both loads hold a reference.
+#[test]
+fn iphlpapi_loaded_by_path_stays_the_one_loaded_by_name() {
+    let names = &["LoadLibraryA", "FreeLibrary", "GetProcAddress", "ExitProcess"];
+    let data = b"C:\\OTHER\\IPHLPAPI.DLL\0Seven\0";
+    let exe = program(BASE, false, &[("KERNEL32.DLL", names)], data, |a, l| {
+        let mut wrong = a.create_label();
+        a.push(l.at(0) as i32)?;
+        a.call(l.import(0))?;
+        a.test(eax, eax)?;
+        a.je(wrong)?;
+        a.mov(ebx, eax)?;
+        a.push(l.at(b"C:\\OTHER\\".len() as u32) as i32)?;
+        a.call(l.import(0))?;
+        a.cmp(eax, ebx)?;
+        a.jne(wrong)?;
+        a.push(ebx)?;
+        a.call(l.import(1))?;
+        a.push(l.at((data.len() - 6) as u32) as i32)?;
+        a.push(ebx)?;
+        a.call(l.import(2))?;
+        a.test(eax, eax)?;
+        a.je(wrong)?;
+        a.call(eax)?;
+        a.push(eax)?;
+        a.call(l.import(3))?;
+        a.set_label(&mut wrong)?;
+        a.push(99)?;
+        a.call(l.import(3))
+    });
+    let dir = scratch("iphlpapi_path", &[("T.EXE", exe)]);
+    fs::create_dir(dir.join("OTHER")).unwrap();
+    fs::write(dir.join("OTHER/IPHLPAPI.DLL"), seven_dll()).unwrap();
+    let mut cpu = Cpu::new(dir);
+    cpu.bus.win32.enabled = true;
+    cpu.bus.win32.version = rust_dos::config::WindowsVersion::Win98Se;
+    cpu.host_console = Some(HostConsole::default());
+    cpu.load_shell();
+    assert!(cpu.load_executable("T.EXE", None));
+    assert!(run_to_exit(&mut cpu, 200), "{}", printed(&cpu));
+    assert_eq!(cpu.errorlevel, 7, "{}", printed(&cpu));
 }

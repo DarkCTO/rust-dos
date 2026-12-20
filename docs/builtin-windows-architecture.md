@@ -53,22 +53,21 @@ The built-in Windows builds on what the emulator has:
 
 ## Starting a program
 
-When DOS loads an EXE, `Cpu::load_executable` (`src/cpu/mod.rs`) hands
-it to `win32::prepare` (`src/win32/mod.rs`). With `win32` on, a PE file
-doesn't run its DOS stub: the program starts at a trap in the ROM
-(`START`), which makes its process (`loader.rs`). That takes a block of
-extended memory for the process's pages and tables, maps the built-in
-DLLs and the program where Windows 95 has them, and goes on in
-protected mode at level 3 at the program's entry point (`system.rs`).
-ExitProcess goes back to real mode and ends the DOS process with INT 21h
-AH=4Ch, so the shell or the program that started it goes on. A Windows
-3.1 program (an NE file that the `crates/ne` parser can read and that
-isn't for OS/2) starts as a Win16 task, or, if it is InstallShield's
-setup launcher, as the 32-bit engine it would have started
-(`launcher.rs`). The DOS stub runs instead under a virtual-8086 monitor
-of the guest's own (EMM386, or a booted Windows' DOS box), in a DOS
-machine that a Windows program started (`dosvm.rs`), and when real-mode
-code that a Windows program called starts the program.
+When DOS loads an EXE, `Cpu::load_executable` (`src/cpu/mod.rs`) hands it to
+`win32::prepare` (`src/win32/mod.rs`). With `builtin_windows` on, a PE file
+doesn't run its DOS stub: the program starts at a trap in the ROM (`START`),
+which makes its process (`loader.rs`). That takes a block of extended memory
+for the process's pages and tables, maps the built-in DLLs and the program
+where Windows 95 has them, and goes on in protected mode at level 3 at the
+program's entry point (`system.rs`). ExitProcess goes back to real mode and
+ends the DOS process with INT 21h AH=4Ch, so the shell or the program that
+started it goes on. A Windows 3.1 program (an NE file that the `crates/ne`
+parser can read and that isn't for OS/2) starts as a Win16 task, or, if it
+is InstallShield's setup launcher, as the 32-bit engine it would have
+started (`launcher.rs`). The DOS stub runs instead under a virtual-8086
+monitor of the guest's own (EMM386, or a booted Windows' DOS box), in a DOS
+machine that a Windows program started (`dosvm.rs`), and when real-mode code
+that a Windows program called starts the program.
 
 The state is a `Bus` field, `win32`, kept in save states in a section of
 its own (`W32 `). The parts that need no CPU or bus are workspace crates
@@ -198,6 +197,14 @@ the same problem in Rust, found that fake addresses in the import table
 break exactly these; its code is Apache-2.0 and isn't used, only that
 finding. DirectX objects are COM objects whose vtables are data in the
 stub images, pointing at stubs (`com.rs`).
+
+D3DRM exposes the three Retained Mode root interfaces. Each has a
+separate reference count. QueryInterface for IUnknown returns the
+first, even after its count reached zero while another interface was
+still held. The original interface links to the two newer ones through
+its object ID. All three live in guest memory. See
+`fixtures/probe-d3drm-identity`. This covers IUnknown only. The
+object and drawing methods still report missing calls.
 
 Functions are declared in Rust tables, one entry each: name, ordinal,
 argument count, calling convention, handler. The ordinal is the one the
@@ -401,8 +408,8 @@ against that DLL's results in `undname_vc6.txt`).
   INT 21h AH=36h and a FAT16 disk's 16 KB clusters, too little for some
   setups that check the space they need.
 - `GetVersion` and `GetVersionEx` say Windows 95 (4.0.950, platform 1), or
-  with `win32_version=98` Windows 98 (4.10.1998) and with
-  `win32_version=98se` Windows 98 SE (4.10.2222, " A "), as do the
+  with `windows_version=98` Windows 98 (4.10.1998) and with
+  `windows_version=98se` Windows 98 SE (4.10.2222, " A "), as do the
   registry's version values and MSVCRT's `_osver`. Internet Explorer's key
   (`HKLM\Software\Microsoft\Internet Explorer`) follows the setting too,
   over `C:\REGISTRY.REG`: Windows 95 OSR2.5's Internet Explorer 4
@@ -421,7 +428,7 @@ against that DLL's results in `undname_vc6.txt`).
   and others); under 95 a program that imports one doesn't load, as on
   Windows 95, and `GetProcAddress` doesn't find it. The setting is read when
   the first process starts, and kept in save states.
-- The system locale is `win32_locale`'s (`nls.rs`): US English by
+- The system locale is `windows_locale`'s (`nls.rs`): US English by
   default, or one of the other European language editions of Windows
   98 (31 locales of code pages 1250 to 1254 and 1257). One table gives
   each locale's id, its ANSI, OEM and Mac code pages, the character set
@@ -437,22 +444,85 @@ against that DLL's results in `undname_vc6.txt`).
   and explicit conversions work for any of them. As with the version,
   the setting is read when the first process starts and kept in save
   states.
-- The built-in DLLs are files in the system directory,
-  `C:\WINDOWS\SYSTEM`, as Windows has its DLLs there: programs and
-  setups that look for a DLL by its file (`CreateFile` or `fopen` for
-  reading, `OpenFile` with `OF_EXIST`, `GetFileAttributes`,
-  `FindFirstFile`) find the ones `LoadLibrary` loads (`dll_files.rs`).
-  Each file is the DLL's PE image: its headers, sections and export
-  directory as it is mapped in a process, with the functions the
+- The built-in DLLs are files in the system directory, `C:\WINDOWS\SYSTEM`,
+  as Windows has its DLLs there: programs and setups that look for a DLL by
+  its file (`CreateFile` or `fopen` for reading, `OpenFile` with `OF_EXIST`,
+  `GetFileAttributes`, `FindFirstFile`) find the ones `LoadLibrary` loads
+  (`dll_files.rs`). Each file is the DLL's PE image: its headers, sections
+  and export directory as it is mapped in a process, with the functions the
   version of Windows has, and the version resource `GetFileVersionInfo`
-  gives for it. They are there while the built-in Windows is on, and
-  follow the loader's rules: `GLIDE2X.DLL` and `GLIDE3X.DLL` with a
-  3dfx card alone (`voodoo=true`, or a Banshee or Voodoo3 as the
-  display adapter), `MSIMG32.DLL`, `SHLWAPI.DLL`, `RICHED20.DLL`,
-  `WININET.DLL`, `SHFOLDER.DLL`, `MSXML.DLL`, `SHDOCVW.DLL`,
-  `SETUPAPI.DLL` and `WINTRUST.DLL` from Windows 98 on
-  (`loader::from_windows_98`), and a DLL that `win32_dlls_replace`
-  replaces with one of the folder's not at all.
+  gives for it. They are there while the built-in Windows is on, and follow
+  the loader's rules: `GLIDE2X.DLL` and `GLIDE3X.DLL` with a 3dfx card alone
+  (`voodoo=true`, or a Banshee or Voodoo3 as the display adapter),
+  `MSIMG32.DLL`, `SHLWAPI.DLL`, `RICHED20.DLL`, `WININET.DLL`,
+  `SHFOLDER.DLL`, `MSXML.DLL`, `SHDOCVW.DLL`, `SETUPAPI.DLL` and
+  `WINTRUST.DLL` from Windows 98 on (`loader::from_windows_98`), and a DLL
+  that `windows_replaced_dlls` replaces with one of the folder's not at all.
+  The MFC42 fallback (`mfc42.rs`) implements a subset of the ANSI runtime
+  for modal dialogs and applications with a main window. Its methods take
+  the object in ECX and use the stdcall return sequence for explicit
+  arguments on the stack. Callbacks set ECX before calling through the
+  program's vtable. Dispatch names stay internal for these ordinal-only
+  exports. Objects and CString headers live in guest memory. Sharing
+  allocations requires the built-in MSVCRT heap, so a configured replacement
+  CRT disables this fallback. The same redistributable's imports apply under
+  all versions. A physical MFC42 DLL beside the application, in the guest
+  system directory or in the configured `windows_dll_folder` folder takes
+  precedence so a setup can supply a fuller runtime.
+
+  The application-name, command parser and modal control paths use
+  the Windows 98 SE ANSI runtime (6.0.8447.0) as their reference on
+  all three profiles. This does not establish what older native DLLs
+  do. USER32.EnableWindow returns the measured nonzero value 8 only
+  on the Windows 98 SE profile.
+
+  CWinApp copies even an empty explicit name. AfxWinMain uses the
+  title resource or executable stem for a null name. The
+  application and module share the string. The ANSI command parser
+  invokes virtual ParseParam for each argument. The default method
+  fills the standard CCommandLineInfo fields. See the name and
+  controls probes in `fixtures/probe-mfc42-*`.
+
+  The modal procedure looks up code-zero commands in the derived
+  message map and its ancestors. This covers button clicks and
+  posted commands, including inclusive ID ranges for signature 12
+  (no arguments). The stock entries call virtual OnOK or OnCancel.
+  Ordinal 4234 exports the same map that a stock CDialog returns
+  from GetMessageMap. DefDlgProc posts Cancel for WM_CLOSE.
+  SetWindowPos accepts the four z-order objects exported by ordinal,
+  including the one LEGO Island uses to size its configuration dialog.
+
+  The modal loop handles posted OK and Cancel commands and the selector's
+  clicks. DDX_Control subclasses the dialog's control until it goes away.
+  A direct call to CDataExchange::Fail from DoDataExchange without a
+  prepared control rejects the edit without closing the dialog. The
+  application destroys its CDialog only after DoModal returns. Destroying
+  a still-attached dialog, restoring focus to a prepared edit, validation
+  across guest exception handlers, allocation failure through
+  CMemoryException and extension DLL resource chains are unsupported.
+
+  When InitInstance succeeds, Run invokes the application's idle and
+  message handlers until PumpMessage sees WM_QUIT. The application and
+  its windows can inspect messages before USER32 dispatches them. A
+  creation hook attaches a CWnd before WM_NCCREATE. Its WindowProc
+  looks up handlers in the derived class's message map. The supported
+  signatures are the ones in `fixtures/probe-mfc42-pump`. Base map
+  chains, accelerator tables and tooltips are outside this subset.
+
+  Nested window creation shares the thread's creation hook. Child
+  centering uses parent client coordinates. The drawing wrappers expose
+  virtual GetRuntimeClass and the measured class record fields in
+  `fixtures/probe-mfc42-window`. Other virtual drawing calls are
+  unsupported. A temporary CDC restores both handles on lookup after
+  Detach. The temporary classes follow the 6.00 runtime. Their reported
+  identities differ on 4.21.
+
+  The remaining `fixtures/probe-mfc42-*` probes check field offsets,
+  handle ownership and lookup, string buffers, lists, registry-backed
+  integer settings and class registration. The fallback follows the
+  Windows 98 SE runtime's CString capacities and sharing. The older
+  4.21 runtime uses exact capacities and copies some whole strings.
+
   `CRTDLL.DLL`, `MSVCRT20.DLL` and `MSVCRT40.DLL` are files of another
   kind (`forwarders.rs`): no stubs, only an export directory whose
   every entry forwards to `MSVCRT.DLL`'s function of the same name, but
@@ -528,38 +598,38 @@ All output goes through the emulated video hardware (`screen.rs`):
   at 32 bits a pixel on a VESA card, and at 16 on a Banshee or Voodoo3,
   which use the card's own modes, set through its registers as 3dfx's driver
   set them. Windows are drawn into it. The raster fonts are drawn from the
-  VGA's ROM glyphs, scaled, with the dialog faces' character widths
-  taken from Windows 98's own raster fonts (`gdi32/font.rs`). MS Sans
-  Serif's 8-point size, the font of menus, dialogs and buttons, is too
-  narrow for a squeezed ROM glyph to stay legible, and has glyphs drawn for
-  it with one-pixel strokes (`gdi32/sans8.rs`): the printable ASCII
-  characters, code page 1252's other letters and its Spanish and French
-  punctuation, the Central European and Baltic letters with a stroke, and
-  the Latin letters with accents built from them. A letter that code page
-  1252 lacks is as wide as its glyph there. The System font's 16-pixel
-  size, VGASYS.FON's, is drawn with the glyphs of Wine's System font
-  (`gdi32/system16.rs`, from `tools/gen_system_glyphs.py`), which has
-  VGASYS.FON's widths. The characters code page 437 lacks (Central
-  European, Cyrillic, Greek, Turkish and Baltic letters) are drawn from
-  FreeDOS's CPIDOS fonts in the same three sizes, which
-  `tools/gen_cpi_glyphs.py` extracts into `video/assets/CPIDOS_glyphs.bin`.
-  A font's bytes are those of its character set's code page; the raster
-  faces have the system locale's character set, Arial, Times New Roman and
-  Courier New the six of WGL4, and the font mapper weighs the character set
-  over the face as Windows does. Arial, Times New Roman and Courier New
-  move on by Windows 98's widths (`gdi32/truetype.bin`) and are drawn from
-  the outlines of Windows' own font files where the machine has them
-  (the `win32_fonts` setting, `gdi32/outlines.rs`), else of the
-  Liberation fonts, which have the same advances (`gdi32/liberation/`).
-  `AddFontResourceA` reads the FNT resources of a program's .FON file, or
-  a bare .FNT (`gdi32/fnt.rs`): their faces are listed with the built-in
-  ones, a font that names one is drawn with its glyphs at the nearest
-  size, and a save state keeps their bytes. With
-  `win32_depth=8` the desktop has 8 bits a pixel, and GDI keeps a system
-  palette in the DAC as Windows does on a 256-colour display: palettes
-  realized in the foreground or the background, `PC_RESERVED` entries for
-  `AnimatePalette`, `SetSystemPaletteUse`, and `WM_PALETTECHANGED` and
-  `WM_QUERYNEWPALETTE` for the windows (`gdi32/palette.rs`).
+  VGA's ROM glyphs, scaled, with the dialog faces' character widths taken
+  from Windows 98's own raster fonts (`gdi32/font.rs`). MS Sans Serif's
+  8-point size, the font of menus, dialogs and buttons, is too narrow for a
+  squeezed ROM glyph to stay legible, and has glyphs drawn for it with
+  one-pixel strokes (`gdi32/sans8.rs`): the printable ASCII characters, code
+  page 1252's other letters and its Spanish and French punctuation, the
+  Central European and Baltic letters with a stroke, and the Latin letters
+  with accents built from them. A letter that code page 1252 lacks is as
+  wide as its glyph there. The System font's 16-pixel size, VGASYS.FON's, is
+  drawn with the glyphs of Wine's System font (`gdi32/system16.rs`, from
+  `tools/gen_system_glyphs.py`), which has VGASYS.FON's widths. The
+  characters code page 437 lacks (Central European, Cyrillic, Greek, Turkish
+  and Baltic letters) are drawn from FreeDOS's CPIDOS fonts in the same
+  three sizes, which `tools/gen_cpi_glyphs.py` extracts into
+  `video/assets/CPIDOS_glyphs.bin`. A font's bytes are those of its
+  character set's code page; the raster faces have the system locale's
+  character set, Arial, Times New Roman and Courier New the six of WGL4, and
+  the font mapper weighs the character set over the face as Windows does.
+  Arial, Times New Roman and Courier New move on by Windows 98's widths
+  (`gdi32/truetype.bin`) and are drawn from the outlines of Windows' own
+  font files where the machine has them (the `windows_fonts` setting,
+  `gdi32/outlines.rs`), else of the Liberation fonts, which have the same
+  advances (`gdi32/liberation/`). `AddFontResourceA` reads the FNT resources
+  of a program's .FON file, or a bare .FNT (`gdi32/fnt.rs`): their faces are
+  listed with the built-in ones, a font that names one is drawn with its
+  glyphs at the nearest size, and a save state keeps their bytes. With
+  `windows_color_depth=8` the desktop has 8 bits a pixel, and GDI keeps a
+  system palette in the DAC as Windows does on a 256-colour display:
+  palettes realized in the foreground or the background, `PC_RESERVED`
+  entries for `AnimatePalette`, `SetSystemPaletteUse`, and
+  `WM_PALETTECHANGED` and `WM_QUERYNEWPALETTE` for the windows
+  (`gdi32/palette.rs`).
 - **When the desktop is there**: Windows has it from its start. Here a
   session starts on the DOS screen, and setting the desktop's mode clears
   that text and the video memory. The first window that shows brings the
@@ -821,7 +891,9 @@ checked with a probe program there:
   SetSecurityDescriptorOwner) or FALSE with it (InitializeAcl,
   AllocateAndInitializeSid and the token functions). InstallShield's
   engine writes no registry key when InitializeSecurityDescriptor fails.
-- MPR.DLL with WNetGetConnectionA, which finds no drive redirected.
+- MPR.DLL with WNetGetConnectionA, which finds no drive redirected,
+  and WNetGetUserA, which returns the local logon name when called
+  without a resource name.
 - The temporary folders and Program Files are there when the session
   starts: the boot makes the folders TEMP and TMP name,
   `C:\WINDOWS\TEMP`, and the folders the registry's ProgramFilesDir and
@@ -880,6 +952,10 @@ to the 32-bit function that does the work (`thunk.rs`). Tasks take turns
 as Windows 3.1's do, while the Win32 processes' threads go on around
 them.
 
+Behaviours of Windows 3.1 and Win32s that Windows 98 lacks come from
+compatibility shims, which
+[compatibility-shims.md](compatibility-shims.md) lists.
+
 Selectors come from the LDT from entry 80h on (`ldt.rs`); the entries
 below it are the flat selectors and the threads' TIB selectors. The
 emulator's Windows boots the same way every time, so two instances give
@@ -915,8 +991,8 @@ Some Windows 3.1 programs run code of their own at level 0, through
 descriptors and call gates they write in the LDT, and expect enhanced mode's
 VMM around them. The built-in Windows is Windows 98's for every program, so
 they get Windows 3.1's VMM only from the shim `Win31Vmm` (`shims/win31.rs`),
-as a game fix or the `win32_shims` setting gives it. A task that starts with
-it gives the Win16 process what Windows for Workgroups 3.11 shows such
+as a game fix or the `windows_shims` setting gives it. A task that starts
+with it gives the Win16 process what Windows for Workgroups 3.11 shows such
 programs, measured there with probes (`tests/win16/data/win31-vmm/`), until
 the process ends, as it is the machine's there (`task::win31_vmm`). Where
 VMM can't be given (a process restored from an older state, or too little
@@ -950,6 +1026,60 @@ from the setting alone starts without it (`task::bring_win31_vmm`):
   (`task::share_debug_registers`). The tasks that run a Win32
   program's 16-bit calls are tasks too and share them; the Win32
   threads keep their own.
+
+### What Windows 3.1's calls cost
+
+The built-in Windows charges Win16 programs Windows 98 SE's measured
+time for GDI's uploads and blits and for KERNEL's resource functions.
+Two shims of the `win31` set give a task Windows 3.1's instead:
+`Win31DibCosts` for SetDIBits, CreateDIBitmap with CBM_INIT,
+SetDIBitsToDevice and StretchDIBits into the display's format
+(`src/win32/shims/win31/dib_costs.rs`), and `Win31ResourceCosts` for
+FindResource, SizeofResource, LoadResource and LockResource
+(`src/win16/resource.rs`). The same probes ran on Windows for
+Workgroups 3.11 with S3's Windows 3.1 driver, on the 486DX2-66 board
+and Trio64 of the Windows 98 SE results, at 640x480 and 8 bits a pixel
+(`fixtures/probe-gdi-upload/`, `fixtures/probe-gdi-blit/`,
+`fixtures/probe-win16-resource-time/` and `fixtures/probe-win16-ticks/`,
+each README's "Windows for Workgroups 3.11"); the upload and resource
+probes also at 16 and 32 bits a pixel, and on a Pentium II 350 with the
+same card. The resource shim gives the families after the 486 the
+Pentium II's costs; the DIB shim gives each family the costs of the
+machine whose Windows 98 SE time for the call is nearer its own, in the
+ratio of the two. Against Windows 98 SE on the 486:
+
+- SetDIBits of a DIB with 256 colours spends about 7.4 ms a call before the
+  first pixel: each colour of the table is matched to the palette selected
+  in the DC, realized or not, about 29 us a colour, on every call. S3's
+  driver handles DIBs itself (RC_DI_BITMAP, RC_DIBTODEV and RC_STRETCHDIB),
+  so these are its costs and GDI's together. A SetDIBits of 1x1 took 7.47
+  ms, where Windows 98 SE's took 0.25 ms; RLE8 bits of 416x158 took 26.25 ms
+  against 3.59 ms, uncompressed 8-bit bits 4.4 times as long, and 24- and
+  32-bit bits a second a call. A palette of the table's colours in the DC
+  made a SetDIBits through it take 63.9 ms, or 107 ms with a palette unlike
+  the table, where Windows 98 SE took 6.84 ms either way. At 16 and 32 bits
+  a pixel there is no palette to match: the 416x158 frame took 23.75 and
+  24.75 ms whatever the DC held.
+- BitBlt and PatBlt cost the same within 10 us a call and 0.1 to 0.4 us a
+  line; a 416x158 frame to the window took 2.93 ms against 2.89 ms.
+  StretchBlt to twice the size took 6.3 times as long (29.3 ms against
+  4.68 ms, 208x79 to 416x158). SRCINVERT and a copy from a monochrome
+  bitmap took a seventeenth and an eighth of Windows 98's time, but 86Box
+  doesn't time the S3 engine, so these two aren't a real card's.
+- The fixed costs of FindResource, SizeofResource, LoadResource of a
+  resource in memory and LockResource were less than half of Windows 98's;
+  each entry FindResource passes cost the same (0.28 us by number, 3.7 us by
+  name). Loading a non-discardable resource of 8,100 bytes or more again
+  after FreeResource took 7.14 ms and 65 ns a byte, each load alone in
+  `RES16.EXE`'s loop (loaded in turn as an animation does, six of them took
+  5.13 ms a load where alone they took 6.35), where Windows 98 SE read it
+  from its cache in 0.47 ms and 58 ns a byte; one of 4,200 bytes or less
+  took 0.28 to 0.54 ms. With 32-bit file access off, through SMARTDrive
+  alone, the times were the same within 5%, but for LockResource's (7.9 us
+  against 3.5). In `STEP16.EXE`, another module that holds a 16 KB block,
+  the same resources loaded in 0.6 to 1.3 ms, and GlobalAlloc and GlobalFree
+  took as long only from 128 KB. What decides the step is open (#4731).
+- GetTickCount moves in steps of 54.925 ms, as `Win31Ticks` gives it.
 
 ## DOS programs
 
@@ -1098,11 +1228,11 @@ on top of the Rust core. The core (KERNEL32, USER32, GDI32, DirectX,
 WinMM) stays in Rust: Wine's versions of those sit on its NT kernel
 interface and on wined3d.
 
-The `win32_dlls` setting names a host folder, such as Wine's
+The `windows_dll_folder` setting names a host folder, such as Wine's
 `i386-windows`, whose DLLs a program may load (CONFIGURATION.md). The
 loader (`loader.rs`) looks there for a DLL that has no built-in DLL and
 isn't on the search path, and reads it as if it were in
-`C:\WINDOWS\SYSTEM`; `win32_dlls_replace` lets the folder's DLL replace
+`C:\WINDOWS\SYSTEM`; `windows_replaced_dlls` lets the folder's DLL replace
 a built-in one of the same name. With the setting, `ucrtbase.dll` and
 `api-ms-win-crt-*.dll` are the built-in MSVCRT, `kernelbase.dll` is
 KERNEL32. The built-in NTDLL.DLL, at BFE40000h, is there with or
@@ -1130,7 +1260,7 @@ encodes 16-bit PCM to IMA ADPCM and decodes it back through
 `acmStreamOpen` and `acmStreamConvert`, and the samples match a decoder
 written from the format's definition (`tests/win32/wine_dlls.rs`, which
 runs when WINE_DLLS names the folder). It takes
-`win32_dlls_replace=msacm32`, so that Wine's DLL is what runs: the
+`windows_replaced_dlls=msacm32`, so that Wine's DLL is what runs: the
 built-in MSACM32.DLL would decode IMA ADPCM with its own decoder and
 hand only the encoding to the codec. MSACM32 finds the codec in
 SYSTEM.INI's `[drivers32]` (`msacm.imaadpcm=imaadp32.acm`) and opens
@@ -1175,7 +1305,7 @@ Wine's.
     fixed or its result is written into `expected.txt`.
   - A test file is copied once the built-in DLL has the functions it
     calls directly, so the set grows with the DLLs.
-  - They run as Windows 98 SE (`win32_version=98se`), so that the
+  - They run as Windows 98 SE (`windows_version=98se`), so that the
     functions Windows 98 added are there for the tests that use them.
   - `tests/win32/conformance_tests.rs` builds them with MinGW and runs
     each under the built-in Windows: all but msvcrt's as 486 code linked
@@ -1272,7 +1402,7 @@ rust-dos is GPL-2.0-or-later.
    the program from Rust"), so a save state is possible at any
    instruction.
 4. **Behaviour follows Windows 98 SE**, as probes on a booted image and
-   Wine's tests recorded it, under `win32_version=98se`, and Windows 95's
+   Wine's tests recorded it, under `windows_version=98se`, and Windows 95's
    under the default.
 5. **Copy protections run unchanged.** The built-in Windows provides
    what Windows 98 and the machine provide (KERNEL32's ordinal-only
