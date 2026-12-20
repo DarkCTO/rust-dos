@@ -66,13 +66,13 @@
 //!   imports from, whose addresses the loader writes in. Windows booted
 //!   from a disk image loads its programs itself, and they run as they
 //!   are.
-//! - [`Kind::DosboxCommandAtImport`]: a command of a game's DOSBox configuration, by the
-//!   game's folder that its mounts name and the line as written, that the
-//!   import (`import::dosbox`) writes fixed in the profile: a line that
-//!   fails in DOSBox too, such as one of a collection's configurations
-//!   naming a program the game hasn't got. The configuration isn't
-//!   changed, and as the profile holds the fixed line, `game_fixes` and
-//!   `game_fixes_off` don't take it back.
+//! - [`Kind::DosboxCommandAtImport`]: a command of a game's DOSBox
+//!   configuration, by the game's folder that its mounts name and the line
+//!   as written, that the import (`import::dosbox`) writes fixed in the
+//!   profile: a line that fails in DOSBox too, such as one of a
+//!   collection's configurations naming a program the game hasn't got. The
+//!   configuration isn't changed, and as the profile holds the fixed line,
+//!   `game_fixes` and `game_fixes_off` don't take it back.
 //!
 //! The Sound Blaster fixes are for the driver of two Titus games of 1993
 //! with the same sound engine: Prehistorik 2 and Blues Brothers: Jukebox
