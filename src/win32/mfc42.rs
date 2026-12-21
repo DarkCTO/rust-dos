@@ -74,6 +74,7 @@ pub static DLL: Dll = Dll {
             ordinal: 0,
             size: 128,
         },
+        runtime_var("CUIntArray_class", 1943),
     ],
     init: Some(init),
     term: None,
@@ -169,6 +170,7 @@ fn init(bus: &mut crate::bus::Bus, process: &mut super::Process) -> Option<()> {
         (24, "CMenu", 8, object_type, resolve("CreateMenuObject")?),
         (25, "CObArray", 20, object_type, resolve("CreateCObArray")?),
         (28, "CDynLinkLibrary", 64, target_type, 0),
+        (30, "CUIntArray", 20, object_type, 0),
     ];
     let library_methods = [
         (0, resolve("DynLinkClass")?),
@@ -486,20 +488,50 @@ static APIS: &[Api] = &[
     api("CObArray_SetSize", 6141, 2, resize_array),
     api("CObArray_SetAtGrow", 5859, 2, set_at_grow),
     api("CDialog_EndDialog", 2645, 1, end_dialog),
+    api("AfxTermExtensionModule", 1253, 2, term_extension),
+    api("CUIntArray_ctor", 559, 0, init_uint_array),
+    api("CUIntArray_dtor", 812, 0, |cpu, _| drop_array(cpu, false)),
+    api("CUIntArray_SetSize", 6144, 2, resize_array),
+    class_api::<30>("CUIntArrayClass"),
+    api("DeleteCUIntArray", 0, 1, |cpu, args| drop_array(cpu, args[0] & 1 != 0)),
+    api("CDialog_Create", 2086, 2, create_dialog),
+    api("ModelessProc", 0, 4, modeless_proc),
+    // CDialog has a distinct command entry. Share the supported
+    // command-map dispatch with CCmdTarget.
+    api("DialogOnCmdMsg", 0, 4, on_cmd_msg),
+    api("CDC_dtor", 640, 0, dc_dtor),
+    api("CWnd_GetDlgCtrlID", 3089, 0, dialog_control_id),
+    api("CString_FindChar", 2763, 1, string_find_char),
 ];
 
 // Between the dialog message maps and the graphics wrappers. The
 // runtime class and its factory are shared by all CObArray objects.
 // See fixtures/probe-mfc42-array for both constructor paths.
 const ARRAY_TABLE: u32 = 0x8c0;
-// Destruction leaves the same table identity for arrays and lists.
+// Destruction leaves the same table identity for arrays, lists and CDC.
 // The probe compares this address without dispatching through it.
-const DROPPED_COLLECTION_TABLE: u32 = 0x1250;
+const DROPPED_OBJECT_TABLE: u32 = 0x1250;
 
 fn init_array(cpu: &mut Cpu, obj: u32) -> Option<u32> {
     let table = state() + ARRAY_TABLE;
     let runtime = address(cpu, "CObArrayClass");
     let delete = address(cpu, "DeleteCObArray");
+    put(cpu, table, runtime);
+    put(cpu, table + 4, delete);
+    put(cpu, obj, table);
+    cpu.bus.guest_fill(obj.wrapping_add(4), 16, 0);
+    Some(obj)
+}
+
+// CUIntArray has its own runtime class and no factory. Its unsigned
+// integers have the same size as CObArray's pointers on Win32. Growth
+// matched for the successful allocations with nonnegative counts and
+// steps of -1 or higher in fixtures/probe-mfc42-uint-array.
+fn init_uint_array(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
+    let obj = cpu.ecx();
+    let table = state() + ARRAY_TABLE + 8;
+    let runtime = address(cpu, "CUIntArrayClass");
+    let delete = address(cpu, "DeleteCUIntArray");
     put(cpu, table, runtime);
     put(cpu, table + 4, delete);
     put(cpu, obj, table);
@@ -586,7 +618,7 @@ fn drop_array(cpu: &mut Cpu, delete: bool) -> Option<u32> {
         msvcrt::heap_free(cpu, data);
     }
     // Both runtimes replace just the table, leaving all four fields.
-    put(cpu, obj, state() + DROPPED_COLLECTION_TABLE);
+    put(cpu, obj, state() + DROPPED_OBJECT_TABLE);
     if delete {
         msvcrt::heap_free(cpu, obj);
     }
@@ -704,6 +736,35 @@ fn init_extension(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
         put(cpu, head, 0);
     }
     Some(1)
+}
+
+// The module owns the library nodes, not the extension record or its
+// runtime classes. Unlink by instance even when the resources come
+// from another module. See fixtures/probe-mfc42-dynlink.
+fn term_extension(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
+    let instance = get(cpu, args[0].wrapping_add(4));
+    let all = args[1] != 0;
+    let mut link = state() + LIBRARY_HEAD;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let node = get(cpu, link);
+        if node == 0 || !seen.insert(node) {
+            break;
+        }
+        let next = node.wrapping_add(60);
+        if all || get(cpu, node.wrapping_add(32)) == instance {
+            let successor = get(cpu, next);
+            put(cpu, link, successor);
+            // The built-in MFC node lives in static DLL storage.
+            if node != library_table() + 64 {
+                msvcrt::heap_free(cpu, node);
+            }
+        } else {
+            link = next;
+        }
+    }
+    super::set_last_error(cpu, 0);
+    Some(0)
 }
 
 fn module_state(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
@@ -917,8 +978,10 @@ fn dialog_ctor(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
     let table = state() + 0x1400;
     for (slot, name) in [
         (0, "DialogClass"),
+        (5, "DialogOnCmdMsg"),
         (12, "DialogMap"),
         (35, "DialogExchange"),
+        (40, "CWnd_WindowProc"),
         (48, "CDialog_DoModal"),
         (49, "CDialog_OnInitDialog"),
         (51, "CDialog_OnOK"),
@@ -934,8 +997,15 @@ fn dialog_ctor(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
     Some(this)
 }
 fn dialog_dtor(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
-    // The modal application destroys the object after DoModal returns.
-    if hwnd(cpu, cpu.ecx()) != 0 {
+    // A modeless dialog can outlive Create. Destruction bypasses
+    // its derived WindowProc, just as for a CWnd.
+    let window = hwnd(cpu, cpu.ecx());
+    if window != 0 {
+        if let Some(node) = created_node(cpu, window)
+            && get(cpu, node + 4) == cpu.ecx()
+        {
+            return window_dtor(cpu, &[]);
+        }
         super::fatal(cpu, "MFC42 destruction of an attached CDialog", None);
         return None;
     }
@@ -961,6 +1031,42 @@ fn hwnd(cpu: &mut Cpu, obj: u32) -> u32 {
         get(cpu, obj.wrapping_add(32))
     }
 }
+// Create takes a template and parent for this window. It leaves the
+// constructor's saved parent alone. See fixtures/probe-mfc42-modeless.
+fn create_dialog(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
+    let obj = cpu.ecx();
+    let name = args[0];
+    put(cpu, obj.wrapping_add(68), name);
+    if name <= 0xffff && get(cpu, obj.wrapping_add(64)) == 0 {
+        put(cpu, obj.wrapping_add(64), name);
+    }
+    let (module, found) = resource_lookup(cpu, &[name, 5])?;
+    if !found {
+        return Some(0);
+    }
+    let app = get(cpu, state() + 4);
+    let parent = if args[1] == 0 && app != 0 {
+        get(cpu, app.wrapping_add(32))
+    } else {
+        args[1]
+    };
+    let owner = hwnd(cpu, parent);
+    task::start(cpu, task::MFC42, vec![MODELESS, obj, module, name, owner], 0)
+}
+
+fn modeless_proc(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
+    if args[1] != user32::message::WM_INITDIALOG {
+        return Some(0);
+    }
+    // Link before OnInitDialog and keep routing messages through the
+    // object's WindowProc after Create returns. The saved DefDlgProc
+    // handles WM_CLOSE and posts the Cancel command.
+    if attach_window(cpu, args[3], args[0])? == 0 {
+        return Some(0);
+    }
+    dialog_proc(cpu, args)
+}
+
 fn modal(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
     task::start(cpu, task::MFC42, vec![MODAL, cpu.ecx()], 4)
 }
@@ -1265,6 +1371,13 @@ fn dialog_item(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
     let dlg = hwnd(cpu, cpu.ecx());
     let control = user32::dialog::get_dlg_item(cpu, &[dlg, args[0]])?;
     from_handle(cpu, control, WINDOWS)
+}
+
+// Ordinary HWND controls expose the current full ID, even after
+// GWL_ID changes. See fixtures/probe-mfc42-ctrl-id.
+fn dialog_control_id(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
+    let window = hwnd(cpu, cpu.ecx());
+    user32::dialog::get_dlg_ctrl_id(cpu, &[window])
 }
 
 // SetFocus returns the wrapper for the window that lost focus.
@@ -1702,7 +1815,7 @@ fn drop_list(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
     // Both destructors leave the same nonzero table address, distinct
     // from either live list.
     // See fixtures/probe-mfc42-hierarchy.
-    put(cpu, cpu.ecx(), state() + DROPPED_COLLECTION_TABLE);
+    put(cpu, cpu.ecx(), state() + DROPPED_OBJECT_TABLE);
     Some(0)
 }
 fn sync_object(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
@@ -1836,6 +1949,24 @@ fn string_lower(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
     user32::text::char_lower_buff(cpu, &[data, len as u32])?;
     Some(obj)
 }
+// Find(char) skips double-byte characters but returns a byte offset.
+// On Windows 98 SE even NUL is absent from an empty CString.
+// See fixtures/probe-mfc42-find-char for the two runtime versions.
+fn string_find_char(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
+    let data = get(cpu, cpu.ecx());
+    if get(cpu, data.wrapping_sub(8)) == 0 {
+        return Some(u32::MAX);
+    }
+    let needle = args[0] & 0xff;
+    let found = msvcrt::mbschr(cpu, &[data, needle])?;
+    // The CRT helper stops before a trailing lead byte. Both MFC
+    // versions reject that position when looking for NUL.
+    if found == 0 || (needle == 0 && cpu.bus.guest_read_8(found) != 0) {
+        return Some(u32::MAX);
+    }
+    Some(found - data)
+}
+
 fn string_find(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
     let data = get(cpu, cpu.ecx());
     let bytes = msvcrt::cstr(cpu, data)?;
@@ -2494,13 +2625,30 @@ fn dc_ctor(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
     cpu.bus.guest_fill(obj.wrapping_add(4), 12, 0);
     Some(obj)
 }
-// The scalar deleting destructor owns a memory DC until Detach.
-fn delete_dc_wrapper(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
-    let obj = cpu.ecx();
+// A CDC owns its memory DC until Detach.
+fn release_dc_handle(cpu: &mut Cpu) -> Option<()> {
     let dc = detach_graphics(cpu, DCS);
     if dc != 0 {
         super::gdi32::dc::delete_dc(cpu, &[dc])?;
     }
+    Some(())
+}
+
+// Only the attached cases clear last error. The final table matches
+// a destroyed CUIntArray. See fixtures/probe-mfc42-dc-dtor.
+fn dc_dtor(cpu: &mut Cpu, _: &[u32]) -> Option<u32> {
+    let obj = cpu.ecx();
+    if get(cpu, obj.wrapping_add(4)) != 0 {
+        release_dc_handle(cpu)?;
+        super::set_last_error(cpu, 0);
+    }
+    put(cpu, obj, state() + DROPPED_OBJECT_TABLE);
+    Some(0)
+}
+
+fn delete_dc_wrapper(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
+    let obj = cpu.ecx();
+    release_dc_handle(cpu)?;
     if args[0] & 1 != 0 {
         msvcrt::heap_free(cpu, obj);
     }
@@ -2941,6 +3089,7 @@ const LIST: u32 = 6;
 const CONTROL: u32 = 7;
 const DESTROY: u32 = 8;
 const NC_DESTROY: u32 = 9;
+const MODELESS: u32 = 55;
 
 // Derived classes put their own entry points in these vtable slots.
 fn member(cpu: &mut Cpu, obj: u32, slot: u32, args: &[u32], step: u16) -> Next {
@@ -3264,6 +3413,15 @@ pub fn step(cpu: &mut Cpu, t: &mut Task, value: u32) -> Next {
             put(cpu, obj.wrapping_add(32), 0);
             Next::Done(0)
         }
+        (MODELESS, 0) => {
+            let proc = address(cpu, "ModelessProc");
+            Next::call(
+                user32::address_of(cpu, "CreateDialogParamA"),
+                &[t.var(2), t.var(3), t.var(4), proc, obj],
+                1,
+            )
+        }
+        (MODELESS, 1) => Next::Done(u32::from(value != 0)),
         (MODAL, 0) => {
             put(cpu, t.scratch, 0);
             let name = get(cpu, obj.wrapping_add(64));

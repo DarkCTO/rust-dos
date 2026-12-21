@@ -9,6 +9,7 @@ mod device;
 mod disk;
 pub(crate) use disk::{drives, free_space};
 mod env;
+pub(crate) mod fibers;
 mod file;
 pub(crate) use file::{loaded_module, retry_at};
 mod global;
@@ -1060,6 +1061,18 @@ static APIS: &[Api] = &[
     stdcall("CreatePipe", 197, 4, pipe::create),
     stdcall("GetConsoleTitleA", 340, 2, console::get_console_title),
     stdcall("EnumCalendarInfoA", 226, 4, locale::enum_calendar_info_a),
+    stdcall("ConvertThreadToFiber", 171, 1, fibers::convert),
+    stdcall("CreateFiber", 184, 3, fibers::create),
+    stdcall("DeleteFiber", 215, 1, fibers::delete),
+    stdcall("SwitchToFiber", 761, 1, fibers::switch),
+    // A terminal frame passes control to the existing unhandled path.
+    Api {
+        name: "FiberEndHandler",
+        ordinal: 0,
+        args: 4,
+        conv: Conv::Cdecl,
+        handler: |_, _| Some(1), // ExceptionContinueSearch
+    },
 ];
 
 /// DebugBreak: Windows 98's is an INT 3, whose breakpoint exception goes
@@ -1459,6 +1472,23 @@ pub mod files {
     /// CloseHandle.
     pub fn close(cpu: &mut Cpu, handle: u32) {
         crate::win32::object::close(cpu, handle);
+    }
+
+    /// Whether the file `handle` was opened with GENERIC_WRITE.
+    pub fn writable(cpu: &mut Cpu, handle: u32) -> bool {
+        super::file::open_of(cpu, handle)
+            .is_some_and(|open| open.access & super::GENERIC_WRITE != 0)
+    }
+
+    /// SetEndOfFile at `size`, for a file opened to write. False if the
+    /// size can't be set.
+    pub fn set_size(cpu: &mut Cpu, handle: u32, size: u32) -> bool {
+        let Some(open) = super::file::open_of(cpu, handle) else {
+            return false;
+        };
+        open.access & super::GENERIC_WRITE != 0
+            && !super::file::resize_locked(cpu, open.sft, size)
+            && cpu.bus.disk.set_file_size(open.sft, size as u64).is_ok()
     }
 
     /// SearchPathA without an extension: the full path of the file
