@@ -211,17 +211,60 @@ each child. When the parent dies, a surviving child becomes the scene
 root for its descendants. GetScene walks the parent links. See
 `fixtures/probe-d3drm-frames`.
 
+What a frame holds beyond its links and its matrix (colors, material
+mode, visuals, the place in the scene that Windows worked out last) and
+a viewport's projection are in the process's host state,
+`d3drm/scene.rs`, by the object's address. A viewport looks from the
+last place worked out for its camera, which a later change of the
+matrix doesn't move by itself. See `fixtures/probe-d3drm-scene`.
+
+The frame views share a local transform. Frame3 can read the world
+transform or specify a reference frame. A child that outlives its
+parent keeps its world transform. Like Windows, the built-in works out
+the child's local matrix again from that and the parent's last world
+transform, so a parent with a collapsed axis flattens the child too.
+Before changing a frame, reserve guest heap storage for it and its
+descendants, starting at the leaves. New children of a frame with
+storage also get their blocks before attachment. Release can then
+detach even a deep hierarchy without allocating guest memory.
+
+CreateLight and CreateLightRGB return a light with one count shared by
+all its interfaces. A frame retains each light once. Adding it to a
+different frame transfers that reference. The list links live in the
+lights so the layout of older frames stays unchanged. See
+`fixtures/probe-d3drm-frames`.
+
 CreateDeviceFromD3D wraps an immediate-mode device. Each viewport
 keeps a camera and a weak link to the device wrapper. The DLL's
 viewport list lets the last device release clear just that wrapper's
 links. The viewport interfaces share one reference count and one
-application value. Drawing still reports missing calls. See
-`fixtures/probe-d3drm-device` and `fixtures/probe-d3drm-viewport`.
+application value. See `fixtures/probe-d3drm-device` and
+`fixtures/probe-d3drm-viewport`.
 
-The viewport methods and tables occupy a second read/execute section
-after the data and exports. On restore the loader backs the extra
-page inside the DLL's existing image reservation. Code, vtables and
-variables from the first three sections keep their guest addresses.
+A mesh, a texture or a material is a block of interfaces in guest
+memory. Its reference count, groups, vertices and callbacks are host state
+(`d3drm/visual.rs`). When its last reference goes, a task runs the
+program's destroy callbacks before the block is freed. A viewport's
+Render (`d3drm/render.rs`) lights the vertices itself and draws the
+groups through the program's immediate-mode device, whose transforms,
+viewport and texture it puts back, which is rust-dos's choice. The render
+states stay as the probe's log has them. A texture's pixels go into a
+DirectDraw surface when it is first drawn, after Changed, and when the
+texture quality starts or stops to want mipmaps. They come from the
+program's image, or from the surface that the texture was made from and
+holds references of. A material's highlight goes into the vertices'
+specular color (`d3drm/material.rs` has the object). Pick
+(`d3drm/pick.rs`) looks for the point in the scene itself and draws
+nothing. Fog and update callbacks still report missing calls. See
+`fixtures/probe-d3drm-meshes`, `fixtures/probe-d3drm-render`,
+`fixtures/probe-d3drm-surfaces` and `fixtures/probe-d3drm-objects`.
+
+The viewport and light methods and tables occupy a second read/execute
+section after the data and exports. On restore the loader backs the
+extra page inside the DLL's existing image reservation. When the page
+already holds viewport methods, the loader fills missing light entries
+in its unused tail. Earlier code, tables and variables keep their guest
+addresses.
 
 Functions are declared in Rust tables, one entry each: name, ordinal,
 argument count, calling convention, handler. The ordinal is the one the
@@ -506,25 +549,53 @@ against that DLL's results in `undname_vc6.txt`).
   (no arguments). The stock entries call virtual OnOK or OnCancel.
   Ordinal 4234 exports the same map that a stock CDialog returns
   from GetMessageMap. DefDlgProc posts Cancel for WM_CLOSE.
+
+  CreateEx and both kinds of dialog attach the object in a CBT hook,
+  before the window's first message (`mfc42/windows.rs`). From then on the
+  object's WindowProc gives each message to virtual OnWndMsg, and what
+  that doesn't handle to virtual DefWindowProc, which calls the window's
+  former procedure. The modal loop is still USER32's, so ContinueModal
+  isn't asked. WM_NOTIFY goes to virtual OnNotify, which offers it to the
+  control and then calls OnCmdMsg. WM_COMMAND goes to virtual OnCommand.
+  It offers the notification to the control's OnChildNotify, then calls
+  virtual OnCmdMsg with the command. CDialog::OnCmdMsg passes a command
+  with an ID from 8000h to EFFFh that its own maps lack to the parent or
+  owner, then to the application, whose stock map has ID_APP_EXIT, or on a
+  worker thread to the object that AfxBeginThread returned. The control's
+  notifications are dropped while UpdateData runs, and a menu command that
+  its update handler disables doesn't run. Colors, scrolling, and the
+  messages of owner-drawn items also go to the control first
+  (`mfc42/messages.rs`). PostNcDestroy is called last, once the object no
+  longer holds a window. See `fixtures/probe-mfc42-routing`,
+  `fixtures/probe-mfc42-commands` and `fixtures/probe-mfc42-window-slots`.
+
   SetWindowPos accepts the four z-order objects exported by ordinal,
   including the one LEGO Island uses to size its configuration dialog.
 
   The modal loop handles posted OK and Cancel commands and the selector's
   clicks. DDX_Control subclasses the dialog's control until it goes away.
-  A direct call to CDataExchange::Fail from DoDataExchange without a
-  prepared control rejects the edit without closing the dialog. The
-  application destroys its CDialog only after DoModal returns. Destroying
-  a still-attached dialog, restoring focus to a prepared edit, validation
-  across guest exception handlers, allocation failure through
-  CMemoryException and extension DLL resource chains are unsupported.
+  A value that DDX_Text or a DDV check refuses shows a box, gives its
+  control the focus and leaves DoDataExchange, as CDataExchange::Fail
+  does without the box. UpdateData then returns FALSE, and a dialog whose
+  first exchange fails closes with -1, or Create returns FALSE
+  (`mfc42/exchange.rs`). The application destroys its CDialog only after
+  DoModal returns. Destroying a still-attached dialog, validation across
+  guest exception handlers and allocation failure through
+  CMemoryException are unsupported. Dialog templates and strings that the
+  application lacks come from the registered extension libraries.
+
+  CImageList and CListCtrl use COMCTL32's image lists and list view
+  (`mfc42/lists.rs`). At WM_NCDESTROY, CListCtrl takes away the image
+  lists that CImageList objects have, before the control destroys its own.
 
   When InitInstance succeeds, Run invokes the application's idle and
   message handlers until PumpMessage sees WM_QUIT. The application and
   its windows can inspect messages before USER32 dispatches them. A
   creation hook attaches a CWnd before WM_NCCREATE. Its WindowProc
-  looks up handlers in the derived class's message map. The supported
-  signatures are the ones in `fixtures/probe-mfc42-pump`. Base map
-  chains, accelerator tables and tooltips are outside this subset.
+  looks up handlers in the derived class's message map, then in its base
+  classes' maps. `mapped_message` has every signature, as
+  `fixtures/probe-mfc42-signatures` measured them. Accelerator tables and
+  tooltips are outside this subset.
 
   Nested window creation shares the thread's creation hook. Child
   centering uses parent client coordinates. The drawing wrappers expose

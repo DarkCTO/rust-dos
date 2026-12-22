@@ -1200,7 +1200,8 @@ impl Voodoo {
 
     /// The same where what comes reads only `ranges` of the memory's
     /// bytes (`catch_up_in`). The rows of the 3D buffers read back there
-    /// turn hot (`gpu_catch_up_hot`).
+    /// turn hot if the program waits for them too often
+    /// (`gpu_catch_up_hot`).
     pub(crate) fn flush_in(&mut self, ranges: &[(u32, u32)]) {
         for &(start, end) in ranges {
             self.gpu_catch_up_hot(start, end);
@@ -1935,6 +1936,7 @@ impl Voodoo {
     /// is shown at once past it, and what was drawn after its mark stays
     /// noted for when it shows its buffer.
     fn shown_up_to(&mut self, mark: Option<u64>) {
+        self.gpu_shown();
         self.front_jobs = mark;
         if let Some(mark) = mark {
             let waiting = self.swap_marks.iter().flatten().copied().min();
@@ -2465,6 +2467,9 @@ impl Voodoo {
         // The memory loaded is newer than anything on the GPU.
         self.gpu.get_mut().tracker.mark_all();
         self.gpu_behind.set(false);
+        if crate::deterministic::active() {
+            self.gpu_loaded();
+        }
         if let Some(mirror) = self.mirror.get_mut() {
             mirror.invalidate();
             mirror.forget_textures();
@@ -2491,8 +2496,8 @@ impl Voodoo {
     }
 
     /// Whether the display wants the card's picture from its memory (the
-    /// OpenGL renderer draws it otherwise): screenshots and recordings,
-    /// the debugger, overlays that mix with it.
+    /// OpenGL renderer draws it otherwise): screenshots, recordings and
+    /// overlays that mix with it.
     pub fn set_software_picture(&mut self, on: bool) {
         if on && !self.software_picture {
             self.display_dirty = true;
