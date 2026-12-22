@@ -648,6 +648,11 @@ impl Registry {
         if super::directx_files::has_nat_helpers(version) {
             super::dpnet::nathelp::seed(&mut registry);
         }
+        // DirectInput's classes, which DllUnregisterServer can delete:
+        // a saved registry keeps them or their absence.
+        if text.is_none() {
+            super::dinput::seed(&mut registry, version);
+        }
         if let Some(text) = text {
             registry.import(text);
         }
@@ -790,6 +795,18 @@ impl Registry {
         self.save_failed = false;
     }
 
+    /// Whether `key` is `ancestor` or one of its subkeys, at any depth.
+    pub fn is_within(&self, key: u32, ancestor: u32) -> bool {
+        let mut at = key;
+        while at != NO_PARENT {
+            if at == ancestor {
+                return true;
+            }
+            at = self.key(at).parent;
+        }
+        false
+    }
+
     pub fn key(&self, id: u32) -> &Key {
         self.keys[id as usize].as_ref().expect("a key")
     }
@@ -852,6 +869,18 @@ impl Registry {
         };
         self.key_mut(parent).children.push(id);
         id
+    }
+
+    /// Whether `key` has neither values nor subkeys.
+    pub fn is_empty(&self, key: u32) -> bool {
+        let k = self.key(key);
+        k.values.is_empty() && k.children.is_empty()
+    }
+
+    /// The numbers of values and of subkeys of `key`.
+    pub fn counts(&self, key: u32) -> (u32, u32) {
+        let k = self.key(key);
+        (k.values.len() as u32, k.children.len() as u32)
     }
 
     /// Whether `key` is a tree's root.
