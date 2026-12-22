@@ -573,6 +573,12 @@ fn builtin_node(
         "COMCTL32" => [4, 70, 0, 1146],
         "OLE32" => [2, 10, 35, 35],
         "MSVCRT" => [6, 0, 8168, 0],
+        // Windows 98 SE's MSVCIRT.DLL (forwarders.rs,
+        // fixtures/probe-msvcirt-streams).
+        "MSVCIRT" => [4, 20, 0, 6164],
+        // Windows 98 SE's STREAMCI.DLL, with and without DirectX 9
+        // (streamci.rs, fixtures/probe-streamci-setup).
+        "STREAMCI" => [5, 0, 2020, 1],
         "GLIDE2X" => [2, 46, 0, 0],
         "GLIDE3X" => [3, 3, 0, 667],
         // Windows 98 SE's.
