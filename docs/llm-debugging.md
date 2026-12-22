@@ -49,8 +49,8 @@ until curl -sf localhost:8086/api/status >/dev/null; do sleep 0.2; done
   software rasterizer. To run the OpenGL renderer on the host's GPU,
   leave `SDL_VIDEO_DRIVER` unset and pass `--hidden`: the window is made
   with its OpenGL context but never shown, and the 3dfx cards and the
-  ToadForce draw with OpenGL by default. Set `renderer=software` for a
-  run that has to draw them on the CPU without `--deterministic`.
+  ToadForce draw with OpenGL by default, with `--deterministic` too. Set
+  `renderer=software` for a run that has to draw them on the CPU.
 - **A smaller OpenGL:** `RUST_DOS_GL_MAX_TEXTURE_SIZE=1024` makes the
   3dfx renderer lay out a Banshee's or Voodoo3's memory as if OpenGL
   allowed textures of no more than 1024 texels a side, and
@@ -140,10 +140,10 @@ The first row that fits decides:
   broken fix look good, so a check of the finished fix at `auto` uses
   release.
 - **`--deterministic` keeps a slow run in step, but changes what runs:**
-  the Voodoo cards and the ToadForce draw in software, `cycles` is fixed,
-  and input arrives only while the machine is paused ("Deterministic
-  comparisons" in `docs/comparing-builds.md`). Use it only when the bug
-  shows under it, and never for a bug in OpenGL drawing, in
+  `cycles` is fixed, input arrives only while the machine is paused, and
+  while OpenGL draws a 3D card the window's frames come at fixed emulated
+  times ("Deterministic comparisons" in `docs/comparing-builds.md`). Use
+  it only when the bug shows under it, and never for a bug in
   `cycles=auto` pacing or in the timing of live input.
 - **Never take a speed from quick.** A performance bug is measured on
   release builds, before and after.
@@ -626,15 +626,18 @@ curl -s $H/api/frame/hash
 # {"hash":"3f0c9e1b2a77d0c45e61f0aa","width":640,"height":400,"mode":"Graphics320x200",...}
 ```
 
-The hash is SHA-256 over the picture `/api/screenshot` gives, at the
-mode's own size (640x400 for text modes and mode 13h), of which the
-first 12 bytes in hex: the width and height as little-endian 32-bit
-numbers, then the red, green and blue of each pixel, row by row. It
-leaves out what the window draws over the picture (the text and mouse
-cursors, on-screen messages), and blinking characters are in their
-visible phase, so it is the same on every host and at any window size or
-shader. The game suite's shots use the same hash. It has `mode`, the
-picture's size and the emulated time beside it.
+The hash is SHA-256 over the picture the machine shows, at the mode's
+own size (640x400 for text modes and mode 13h), of which the first 12
+bytes in hex: the width and height as little-endian 32-bit numbers, then
+the red, green and blue of each pixel, row by row. It leaves out what
+the window draws over the picture (the text and mouse cursors, on-screen
+messages), and blinking characters are in their visible phase, so it is
+the same on every host and at any window size or shader. While OpenGL
+draws a 3D card, it is of the picture in the card's memory, which has
+the pixels of the host's GPU: it repeats on that host, and
+`/api/screenshot` can differ from it. The game suite's shots use the
+same hash. It has `mode`, the picture's size and the emulated time
+beside it.
 
 ### Scripts from files, and recording the window's input
 
@@ -1836,7 +1839,10 @@ Errors:
 
 `--deterministic` makes two runs of the same program with the same input
 come out the same: the same instructions, memory and pictures at the same
-emulated time, however fast the host is.
+emulated time, however fast the host is. Where OpenGL draws a 3D card, the
+pictures depend on the host's GPU and driver ("OpenGL in a deterministic
+run" in [comparing-builds.md](comparing-builds.md)), and
+`renderer=software` makes them the same everywhere.
 
 ```sh
 SDL_VIDEO_DRIVER=dummy \
@@ -1857,10 +1863,11 @@ curl -s $J -XPOST -d '{"until_ms":8000}' $H/api/control/resume
   is never faster than real time, and a script that stops the machine
   often waits a frame or more for each stop, since requests are taken
   between frames. `--unpaced` runs each frame one input tick (10 ms) of
-  emulated time and doesn't wait for the next, so the run goes as fast
-  as the host can. It is the same run: the same instructions, memory
-  and pictures at the same emulated times. While the machine is paused,
-  a frame waits for the next request, or a frame's time at most, so a
+  emulated time, or a sixtieth of a second while OpenGL draws a 3D
+  card, and doesn't wait for the next, so the run goes as fast as the
+  host can. It is the same run: the same instructions, memory and
+  pictures at the same emulated times. While the machine is paused, a
+  frame waits for the next request, or a frame's time at most, so a
   request is taken at once and a paused run doesn't keep a processor
   busy. The sound is muted, as when fast forwarding.
 - **Clock:** the real-time clock, DOS's date and time, file times and the
@@ -2099,9 +2106,10 @@ counts what the OpenGL renderer costs and misses:
 - `writes`: the times pixels the processor wrote into a surface the
   GPU had newer pixels of went to the GPU's copy as rectangles, with
   nothing read back. A surface written in parts of pixels or in too
-  many rectangles is read back instead, and counts under `program`.
-  `lock` counts the times the program read such a surface and the
-  card fetched its pixels from the GPU to answer.
+  many rectangles is read back instead, and counts under `program`,
+  unless its pixels were fetched for the program's reads: they fill
+  the rectangles. `lock` counts the times the program read such a
+  surface and the card fetched its pixels from the GPU to answer.
 - `counts`: the renderer's own, null with `software`: `batches` and
   `runs` (draw calls), `transformed_runs` (those of them whose
   vertices the GPU's vertex shader took to the screen, where the card
@@ -2127,14 +2135,11 @@ counts what the OpenGL renderer costs and misses:
   commands whose work went to the GPU at the run's end), and
   `packed_565` (whether 16-bit targets are the GPU's 5-6-5 format).
 
-A run with `--deterministic` draws the card in software, so that its
-pictures are the same on every host. To compare the two renderers at
-equal emulated times, start the OpenGL run with the environment
-variable `RUST_DOS_TOADFORCE_GL_DETERMINISTIC=1` as well: OpenGL then
-draws in the deterministic run too. The program runs the same in both
-as long as it doesn't act on the pixels it reads, and the frames
-differ only where the renderers do. Check `renderer` before trusting
-identical pictures.
+To compare the two renderers at equal emulated times, run
+`renderer=opengl` and `renderer=software` with `--deterministic`. The
+program runs the same in both as long as it doesn't act on the pixels it
+reads, and the frames differ only where the renderers do. Check
+`renderer` before trusting identical pictures.
 
 Screenshots, `/ws/screen` and recordings show the surface at the
 card's `MODE_START` (in `mode.start`), with either renderer. After a
@@ -2205,15 +2210,16 @@ it), `clock` (the video clock Glide turns on first), `base` (BAR0),
 (swaps waiting for the retrace), `fifo_writes` behind them, `triangles`
 drawn, the `fbiInit` registers and `init_enable`, `opengl` (true while
 OpenGL draws the window's picture again) and `renderer` (what draws the
-card's 3D now: `opengl`, or `software` where `renderer=software`, the window
-has neither OpenGL 3 nor OpenGL ES 3.0, or `auto` is in a `--deterministic`
-run). `/api/stats` has the same value as `voodoo_renderer`. While it shows,
+card's 3D now: `opengl`, or `software` with `renderer=software` or where the
+window has neither OpenGL 3 nor OpenGL ES 3.0). `/api/stats` has the same
+value as `voodoo_renderer`. While it shows,
 `fps` counts its buffer swaps. With OpenGL (and `--hidden` or a window),
 `/api/screenshot` and the screen stream are OpenGL's picture, read back at
-the card's resolution; with `--deterministic`, and without OpenGL, they are
-the software rasterizer's. A game that detects no card usually left
-`fbiInit` at their power-on values (`00000410 00201102 80000040 001E4000
-00000001`); one that drew nothing has `triangles` 0.
+the card's resolution, in a `--deterministic` run too, where they leave out
+the messages; without OpenGL they are the software rasterizer's. A game that
+detects no card usually left `fbiInit` at their power-on values (`00000410
+00201102 80000040 001E4000 00000001`); one that drew nothing has `triangles`
+0.
 
 - **Register writes:** `bus_writes` counts the writes that reached the
   card through the bus one at a time, `write_runs` the runs of writes
@@ -2792,9 +2798,10 @@ linear address in one process (`lin:0040212B@FFFEE7A7`); see
   second) stays near 1, `frame.fps` is the frames the program draws a second
   (the top-level `fps` counts the window's frames; a frame is a retrace
   after which the picture changed: the program's own drawing, a page flip, a
-  3dfx buffer swap, a blit or flip of DirectDraw's primary surface, or GDI's
-  drawing that changed pixels on the screen, so a repaint of the same pixels
-  counts as none), and `cpu_use` is the percent of the wall time the
+  blit to DirectDraw's primary surface, or GDI's drawing that changed pixels
+  on the screen, so a repaint of the same pixels counts as none; each 3dfx
+  buffer swap is one too, and on a Banshee, Voodoo3 or ToadForce each flip of
+  DirectDraw's primary surface, also when two come before one retrace), and `cpu_use` is the percent of the wall time the
   emulator's main thread works (running the machine and drawing the
   picture), so 100 minus it is that thread's time to spare, on one host
   core. `audio_driver` is what played the sound during the run. Its

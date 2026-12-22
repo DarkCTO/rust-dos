@@ -6115,6 +6115,134 @@ Viewport_GetDirect3DViewport
 Viewport_TransformVectors
 Viewport_InverseTransformVectors
 Viewport2_Clear
+Light_QueryInterface
+Light_AddRef
+Light_Release
+Light_Clone
+Light_AddDestroyCallback
+Light_DeleteDestroyCallback
+Light_SetAppData
+Light_GetAppData
+Light_SetName
+Light_GetName
+Light_GetClassName
+Light_SetType
+Light_SetColor
+Light_SetColorRGB
+Light_SetRange
+Light_SetUmbra
+Light_SetPenumbra
+Light_SetConstantAttenuation
+Light_SetLinearAttenuation
+Light_SetQuadraticAttenuation
+Light_GetRange
+Light_GetUmbra
+Light_GetPenumbra
+Light_GetConstantAttenuation
+Light_GetLinearAttenuation
+Light_GetQuadraticAttenuation
+Light_GetColor
+Light_GetType
+Light_SetEnableFrame
+Light_GetEnableFrame
+Array_QueryInterface
+Array_AddRef
+Array_Release
+Array_GetSize
+Array_GetElement
+Mesh_QueryInterface
+Mesh_AddRef
+Mesh_Release
+Mesh_Clone
+Mesh_AddDestroyCallback
+Mesh_DeleteDestroyCallback
+Mesh_SetAppData
+Mesh_GetAppData
+Mesh_SetName
+Mesh_GetName
+Mesh_GetClassName
+Mesh_Scale
+Mesh_Translate
+Mesh_GetBox
+Mesh_AddGroup
+Mesh_SetVertices
+Mesh_SetGroupColor
+Mesh_SetGroupColorRGB
+Mesh_SetGroupMapping
+Mesh_SetGroupQuality
+Mesh_SetGroupMaterial
+Mesh_SetGroupTexture
+Mesh_GetGroupCount
+Mesh_GetGroup
+Mesh_GetVertices
+Mesh_GetGroupColor
+Mesh_GetGroupMapping
+Mesh_GetGroupQuality
+Mesh_GetGroupMaterial
+Mesh_GetGroupTexture
+Texture_QueryInterface
+Texture_AddRef
+Texture_Release
+Texture_Clone
+Texture_AddDestroyCallback
+Texture_DeleteDestroyCallback
+Texture_SetAppData
+Texture_GetAppData
+Texture_SetName
+Texture_GetName
+Texture_GetClassName
+Texture_InitFromFile
+Texture_InitFromSurface
+Texture_InitFromResource
+Texture_Changed
+Texture_SetColors
+Texture_SetShades
+Texture_SetDecalSize
+Texture_SetDecalOrigin
+Texture_SetDecalScale
+Texture_SetDecalTransparency
+Texture_SetDecalTransparentColor
+Texture_GetDecalSize
+Texture_GetDecalOrigin
+Texture_GetImage
+Texture_GetShades
+Texture_GetColors
+Texture_GetDecalScale
+Texture_GetDecalTransparency
+Texture_GetDecalTransparentColor
+Texture_InitFromImage
+Texture_InitFromResource2
+Texture_GenerateMIPMap
+Texture3_Changed
+Texture3_GetSurface
+Texture3_SetCacheOptions
+Texture3_GetCacheOptions
+Texture3_SetDownsampleCallback
+Texture3_SetValidationCallback
+Material_QueryInterface
+Material_AddRef
+Material_Release
+Material_Clone
+Material_AddDestroyCallback
+Material_DeleteDestroyCallback
+Material_SetAppData
+Material_GetAppData
+Material_SetName
+Material_GetName
+Material_GetClassName
+Material_SetPower
+Material_SetSpecular
+Material_SetEmissive
+Material_GetPower
+Material_GetSpecular
+Material_GetEmissive
+Material2_GetAmbient
+Material2_SetAmbient
+Picked_QueryInterface
+Picked_AddRef
+Picked_Release
+Picked_GetSize
+Picked_GetPick
 
 DLL RICHED32.DLL
 RichEditWndProc
@@ -6998,6 +7126,156 @@ BrushClass
 DeleteBrush
 CGdiObject_Detach
 CDC_SelectPalette
+CButton_OnChildNotify
+CWnd_OnChildNotify
+CWnd_OnCommand
+CWnd_OnCtlColor
+CDialog_OnCtlColor
+CWnd_OnMeasureItem
+CComboBox_OnChildNotify
+CWnd_PostNcDestroy
+CWnd_ModifyStyle
+CWnd_IsWindowEnabled
+CWnd_GetWindowTextBuffer
+CComboBox_GetLBText
+CComboBox_dtor
+CEdit_dtor
+CSpinButtonCtrl_dtor
+CStatic_dtor
+CPen_ctor
+CDC_SelectBrush
+CDC_SelectStockObject
+DeletePen
+CWnd_OnCompareItem
+CWnd_OnDeleteItem
+CWinApp_GetMessageMap
+CWinApp_OnAppExit
+CWnd_OnChildMessage
+CTestCmdUI_Enable
+CTestCmdUI_Ignore
+CListBox_VKeyToItem
+CListBox_CharToItem
+CWnd_UpdateData
+CListBox_OnChildNotify
+CDragListBox_OnChildNotify
+CHeaderCtrl_OnChildNotify
+CListCtrl_OnChildNotify
+CStatusBarCtrl_OnChildNotify
+CTabCtrl_OnChildNotify
+CComboBox_DrawItem
+CComboBox_MeasureItem
+CComboBox_CompareItem
+CComboBox_DeleteItem
+CListBox_DrawItem
+CListBox_MeasureItem
+CListBox_CompareItem
+CListBox_DeleteItem
+CButton_DrawItem
+CHeaderCtrl_DrawItem
+CListCtrl_DrawItem
+CStatusBarCtrl_DrawItem
+CTabCtrl_DrawItem
+CString_Right
+CString_MidCount
+CString_FindOneOf
+CString_FormatResource
+CUIntArray_SetAtGrow
+AfxIsValidAddress
+CException_ctor
+ExceptionClass
+FileExceptionClass
+ArchiveExceptionClass
+ObjectSerialize
+ObjectAssertValid
+CException_GetErrorMessage
+CFileException_GetErrorMessage
+CArchiveException_GetErrorMessage
+CException_ReportError
+CFileException_OsErrorToException
+AfxMessageBox
+CWinApp_DoMessageBox
+CFile_default_ctor
+CFile_Open
+CFont_CreatePointFont
+DeleteCFile
+ButtonClass
+BitmapClass
+CheckListBoxClass
+ComboBoxClass
+EditClass
+FontClass
+ListBoxClass
+ListCtrlClass
+PaletteClass
+RichEditCtrlClass
+ScrollBarClass
+SpinButtonCtrlClass
+StaticClass
+CCmdTarget_ctor
+CCmdTarget_GetCommandMap
+CCmdTarget_GetConnectionHook
+CCmdTarget_GetConnectionMap
+CCmdTarget_GetDispatchIID
+CCmdTarget_GetDispatchMap
+CCmdTarget_GetEventSinkMap
+CCmdTarget_GetExtraConnectionPoints
+CCmdTarget_GetInterfaceHook
+CCmdTarget_GetInterfaceMap
+CCmdTarget_GetTypeInfoCount
+CCmdTarget_GetTypeLib
+CCmdTarget_GetTypeLibCache
+CCmdTarget_IsInvokeAllowed
+CCmdTarget_OnCreateAggregates
+CCmdTarget_OnFinalRelease
+CWnd_OnFinalRelease
+CWnd_OnAmbientProperty
+CWnd_SetOccDialogInfo
+CDialog_SetOccDialogInfo
+CWnd_OnWndMsg
+CWnd_DefWindowProc
+CWnd_OnNotify
+CWnd_OnParentNotify
+CWnd_OnNcDestroy
+CWnd_PreSubclassWindow
+CWnd_PreCreateWindow
+CWnd_CalcWindowRect
+CWnd_OnToolHitTest
+CWnd_GetScrollBarCtrl
+CWnd_ContinueModal
+CWnd_EndModalLoop
+CWnd_GetSuperWndProcAddr
+CWnd_CheckAutoCenter
+CDialog_CheckAutoCenter
+CWnd_IsFrameWnd
+CWnd_IsDialogMessage
+CDialog_PreTranslateMessage
+CDialog_OnSetFont
+CDialog_PreInitDialog
+ImageListClass
+TempImageListClass
+CreateImageList
+CreateTempImageList
+DeleteImageList
+ListNcDestroy
+CImageList_ctor
+CImageList_dtor
+CImageList_Attach
+CImageList_FromHandle
+CListCtrl_dtor
+CListCtrl_GetItemData
+CListCtrl_GetMessageMap
+CListCtrl_InsertColumn
+CListCtrl_InsertItem
+CListCtrl_SetItem
+DDV_MaxChars
+DDV_MinMaxInt
+DDX_TextInt
+DDX_TextString
+CRichEditCtrl_dtor
+CRichEditCtrl_Create
+CRichEditCtrl_SetParaFormat
+CRichEditCtrl_SetSel
+CRichEditCtrl_SetSelectionCharFormat
 
 DLL STREAMCI.DLL
 StreamingDeviceClassInstaller
@@ -8754,6 +9032,7 @@ device_owner 8
 texture_defaults 8
 viewports 4
 viewport_callbacks 4
+attached_lights 4
 
 VARS MFC42.DLL
 state 8192
@@ -8788,3 +9067,26 @@ CDynLinkLibrary_class 40
 DynLinkData 128
 CUIntArray_class 40
 CBrush_class 40
+CWinApp_messageMap 56
+CException_class 40
+CFileException_class 40
+CArchiveException_class 48
+ExceptionTables 84
+CFileTable 92
+CBitmap_class 40
+CCheckListBox_class 40
+CComboBox_class 40
+CEdit_class 40
+CFont_class 40
+CListBox_class 40
+CListCtrl_class 40
+CPalette_class 40
+CRichEditCtrl_class 40
+CScrollBar_class 40
+CSpinButtonCtrl_class 40
+CStatic_class 40
+TargetMaps 172
+CCmdTargetTable 88
+CImageList_class 40
+CListCtrl_messageMap 8
+ListTables 304
