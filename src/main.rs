@@ -458,6 +458,7 @@ fn main() -> Result<ExitCode, String> {
         autoexec: config.autoexec.clone(),
         settings: settings.clone(),
         drives: mounted_drives(&cpu),
+        almanac: None,
     };
     saved.report_sources(&mut cpu, None);
     config_file::tell_left_out(&mut cpu, &config.left_out);
@@ -966,7 +967,7 @@ fn main() -> Result<ExitCode, String> {
             osd.show(note);
         }
         // And the machine.
-        for (title, detail) in std::mem::take(&mut cpu.bus.notices) {
+        for (title, detail) in rust_dos::sound::take_notices(&mut cpu, &settings.sound) {
             osd.notify(title, detail, true);
         }
         // While a program's message box says it lacks memory, and for a
@@ -2830,6 +2831,10 @@ fn main() -> Result<ExitCode, String> {
             cpu.bus.installed.added.clear();
         }
         match rust_dos::win32::installed::take_request(&mut cpu, setup_list, ui.is_open()) {
+            // The installer of a game whose program isn't known yet: once
+            // the game has ended, below, the window asks for the program.
+            Some(Request::Show(added) | Request::Remember(added))
+                if !added.is_empty() && host!().installed_game() => {}
             Some(Request::Show(added)) => {
                 toggle_ui!();
                 ui.show_installed(&mut host!(), &added);
@@ -2896,8 +2901,19 @@ fn main() -> Result<ExitCode, String> {
             if ended.choose_after {
                 choose = Some(ended.id.clone());
             }
+            let id = ended.id.clone();
             host!().end_game(ended);
             osd.show(format!("{} has ended: your settings are back", name));
+            // Its installer has ended: which program starts the game? Not
+            // in a run without the setup list (above).
+            let listed = setup_list
+                && det.is_none()
+                && !headless
+                && args.debug_server.is_none();
+            if listed && host!().unfinished_install(&id).is_some_and(|i| !i.is_empty()) {
+                toggle_ui!();
+                ui.show_unfinished(&id, &mut host!());
+            }
         }
         // A program waits for the player to choose its Glide overlay.
         if let Some(question) = &cpu.bus.glide.question

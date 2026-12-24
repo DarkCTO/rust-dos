@@ -2885,17 +2885,21 @@ writes uses the new names. The `rust-dos run` option `--win32` is now
 * `run_lock` is the machine-wide [run lock](#the-run-lock): `on` (the
   default), `off`, or the directory to keep it in, relative to the
   configuration file's directory.
-* `almanac_auto` asks almanac.rust-dos.com for the settings players
-  found best for a program started from the prompt, by its file's name,
-  size and checksums, and starts it with them; your own settings come
-  back once it has ended. A moderator's blessed settings win over the
-  ones most reports chose. The program waits ten seconds at most for the
-  answer, and Esc ends the wait. Only the machine's settings (CPU,
-  memory, sound cards and the like), the [frame rate
-  cap](#frame-rate-cap) and what draws the 3D cards (OpenGL or
-  software) come from it, never drives, commands or paths. A game
-  launched from its profile and deterministic mode never ask. `true` or
-  `false` (the default).
+* `almanac_auto` asks almanac.rust-dos.com for the settings players found
+  best for a program started from the prompt, by its file's name, size and
+  checksums, and starts it with them; your own settings come back once it
+  has ended. Saving the settings meanwhile leaves the almanac's out: it
+  writes your own, with what you changed since the program started, and
+  you have those changes after the program too. To keep the almanac's
+  settings, pick the game in *Fetch settings from Almanac* on the settings
+  window's Emulator page, then save. A moderator's blessed settings win
+  over the ones most reports chose. The program waits ten seconds at most
+  for the answer, and Esc ends the wait; while the settings window is open,
+  the answer waits until it closes. Only the machine's settings (CPU,
+  memory, sound cards and the like), the [frame rate cap](#frame-rate-cap)
+  and what draws the 3D cards (OpenGL or software) come from it, never
+  drives, commands or paths. A game launched from its profile and
+  deterministic mode never ask. `true` or `false` (the default).
 
 ### `[sound]`
 
@@ -2985,8 +2989,9 @@ writes uses the new names. The `rust-dos run` option `--win32` is now
   configuration's `oplmode=opl3gold` imports as `adlibgold=true`. The
   card's sampled sound is the mixer's `adlibgold` channel; its FM goes
   through the card's output stage on the `fm` channel.
-* `soundfont` is a General MIDI SoundFont (`.sf2`) for music programs
-  send to the MPU-401 at 330h.
+* `soundfont` is a General MIDI SoundFont (`.sf2`, or compressed `.sf3`)
+  for music programs send to the MPU-401 at 330h. A large `.sf3` stops
+  rust-dos for some seconds, at the start or when it is picked.
 * `gus` installs the Gravis Ultrasound: `true` (the default) or `false`.
   `gusbase` (hex: 210, 220, 240, 250 or 260), `gusirq` and `gusdma` set
   its resources; the defaults are 240, 5 and 3. The `ULTRASND` and
@@ -2998,13 +3003,23 @@ writes uses the new names. The `rust-dos run` option `--win32` is now
   installer leaves them. The drive exists only if GUS is enabled.
 * `ultradir` is the DOS directory of the Ultrasound software and patches.
   It defaults to `\ULTRASND` on `gusdrive` (`X:\ULTRASND`), or to
-  `C:\ULTRASND` with `gusdrive=none`. To use patches of your own, set
-  `gusdrive=none` and put them in `ultradir`.
+  `C:\ULTRASND` with `gusdrive=none`. To use patches of your own, copy
+  them with their `ULTRASND.INI`, as the Gravis installer leaves them, to
+  the folder `ultrasnd` beside the configuration file's default location
+  (`~/.config/rust-dos/ultrasnd` on Linux): they take the built-in ones'
+  place on `gusdrive`. Or set `gusdrive=none` and put them in `ultradir`.
+  A Linux distribution's package may come without the built-in patches.
+  There is no drive then until yours are there, and rust-dos says so when
+  a game looks for them.
 * `midisynth` picks what plays the MPU-401's MIDI: `auto` (the default:
   the SoundFont if `soundfont` is set, else the Ultrasound patches listed
   in `ULTRASND.INI` in `ultradir`), `soundfont`, `gus`, `mt32`, `sc55`,
   `host`, or `none`. The built-in patches play even without the Ultrasound
-  (`gus=false`) unless `gusdrive` is `none`.
+  (`gus=false`) unless `gusdrive` is `none`. When the SoundFont can't be
+  loaded, the patches play instead, and with `gus`, a SoundFont that is set
+  plays where there are no patches. A build without the built-in patches
+  falls back to the system's General MIDI SoundFont, such as those of
+  Debian's packages `timgm6mb-soundfont` and `fluid-soundfont-gm`.
 * `mt32` plays a Roland MT-32 or CM-32L, emulated by
   [munt](https://github.com/munt/munt). rust-dos loads munt's library
   when the MT-32 is chosen, so it has to be installed: `munt` on Arch
@@ -4172,6 +4187,26 @@ a different launcher's settings or drives, add the program to the games
 them back afterwards. An install on a disk image appears only while
 that image is C:. A deterministic run (`--deterministic`) neither opens
 the window after a setup nor remembers the install.
+
+#### Installing from a file
+
+*+ Install a game from an installer file* on the Games page installs a
+game that comes with no CD, from a `.EXE`, `.COM` or `.BAT` file on your
+computer. It asks for the game's name and an empty folder to install
+into, makes the profile and that folder, and runs the installer. Once
+that has ended, it asks which of the programs installed starts the game.
+The profile has:
+
+- the folder to install into as C:, without `overlay=true`, so the game
+  and its saves are in that folder, and **R** on the Games page leaves
+  them there;
+- the installer's folder as D:, with what is written there kept in
+  `saves/ID/D` (`-overlay`), so the installer stays as it was. The game
+  doesn't start when that folder is gone: remove the `D=` line and
+  `[launch]`'s `installer=` before you delete it;
+- for a Windows installer, a Voodoo3, a Pentium II with 128 MB and the
+  built-in Windows 98 SE. A DOS game keeps the settings of your
+  configuration.
 
 #### Unpacking the installer
 
@@ -5497,8 +5532,9 @@ back:
   go back only over that image, with its changes in a delta file again. With
   no image in that drive (a folder as C:, or nothing), the drive is mounted
   as the state had it. A load over an image that is gone, has changed (a
-  `COMMIT` since changes it), or is mounted with `-inplace` or read-only
-  (`-ro`) is refused, and the message names the drive and the image.
+  `COMMIT` since changes it), or is mounted with `-inplace` is refused, and
+  the message names the drive and the image. So is one over a disk mounted
+  read-only (`-ro`), unless it has the state's contents already.
 - Any other disk (`-inplace`, a floppy) is copied whole (`slot1.C.img`,
   which takes no room where the filesystem shares data between files), and
   for an image of 64 MB or more the log says how big the copy is.
@@ -6594,6 +6630,15 @@ Right pick another installer among the programs on the first disc that
 may be one (the one `AUTORUN.INF` opens, `SETUP.EXE`, `INSTALL.EXE` and
 the like), as `--installer` does, and where the almanac has several
 games of the name, the window lists them to pick one, as `--slug` does.
+
+A profile that only runs the installer, as the game's program isn't
+known, is finished in the settings window. When the installer has ended
+and the game's settings are taken back, the window lists the programs on
+the game's C:, those its Start Menu shortcuts start or, without any, its
+program files, and puts the one picked in a `[launch]` in place of the
+installer's commands. It doesn't open by itself with
+[`open_games_after_setup`](#emulator) off. Enter on the game on the
+Games page shows the list again, where **I** runs the installer.
 
 **Collections in the eXo layout.** The `exo-layout` profile (`exo` is
 another name for it) works on a popular folder layout for game
