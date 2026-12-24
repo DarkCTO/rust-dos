@@ -1984,6 +1984,17 @@ pub(crate) fn invalidate_area(cpu: &mut Cpu, hwnd: u32, rect: Rect) {
     }
 }
 
+/// InvalidateRect(hwnd, `rect`, TRUE), for a rectangle that isn't in the
+/// program's memory.
+pub(crate) fn erase_area(cpu: &mut Cpu, hwnd: u32, rect: Rect) {
+    let state = user(cpu);
+    if !rect.is_empty() && state.is_window(hwnd) {
+        let client = state.screen_client(hwnd);
+        let area = Region::from_rect(rect.offset(client.left, client.top));
+        redraw(cpu, hwnd, &area, RDW_INVALIDATE | RDW_ERASE);
+    }
+}
+
 /// InvalidateRgn(hwnd, region, erase).
 pub fn invalidate_rgn(cpu: &mut Cpu, args: &[u32]) -> Option<u32> {
     let (hwnd, rgn, erase) = (args[0], args[1], args[2]);
@@ -2605,7 +2616,9 @@ pub const BF_ADJUST: u32 = 0x2000;
 pub const BF_FLAT: u32 = 0x4000;
 pub const BF_MONO: u32 = 0x8000;
 
-/// DrawEdge's colors, by the edge's bits: Wine's tables (uitools.c).
+/// DrawEdge's colors, by the edge's bits: Wine's tables (uitools.c, under
+/// the LGPL 2.1 or later: Copyright 1997 Dimitrie O. Paun, Copyright 1997
+/// Bertho A. Stultiens).
 const N: i8 = -1;
 const LT_INNER_NORMAL: [i8; 16] = [N, N, N, N, N, 20, 20, N, N, 21, 21, N, N, N, N, N];
 const LT_OUTER_NORMAL: [i8; 16] = [N, 22, 16, N, 20, 22, 16, N, 21, 22, 16, N, N, 22, 16, N];
