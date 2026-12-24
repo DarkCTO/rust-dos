@@ -101,6 +101,10 @@ the standard machine of `tools/guest_probe.py`:
 "Waits, or refused": `Lock` fails through `IDirectDrawSurface7` with
 `DDLOCK_DONOTWAIT`, and through the first interface without `DDLOCK_WAIT`.
 
+What the Voodoo3 does here is for this probe's chain, made with
+`DDSCAPS_3DDEVICE` at 16 bits. For the chains of 2D games its driver queues
+nothing and refuses flips: see `fixtures/probe-flip-chains`.
+
 - **The Voodoo3's queue holds three flips.** The first three of twelve
   return in 10 us, the fourth when the first has shown, and each later one
   after a frame (13.3 ms). `Flip(0)` and `Flip(20h)` do the same: a full
@@ -251,8 +255,9 @@ the built-in Windows still does otherwise:
 - After a flip made during the retrace, `Lock` on the ToadForce waits only
   until that retrace ends. The Voodoo3 waits for the next one, as the real
   one does.
-- While another thread has the buffer locked, `Flip` returns
-  `DDERR_SURFACEBUSY`. The real cards wait for `Unlock`.
+- A `Flip` waits for another thread's `Unlock` as on the real cards
+  (`fixtures/probe-ddraw-system-lock`). The results for rust-dos are from
+  before that: there it returns `DDERR_SURFACEBUSY` (`887601AE`).
 - After a flip with `DDFLIP_NOVSYNC` no surface is held, where the
   Voodoo3's driver holds them for up to 1 ms, or until the flip at the
   retrace before it has shown.

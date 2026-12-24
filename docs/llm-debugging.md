@@ -2547,15 +2547,16 @@ it:
   its idle loop when no thread can run, is in the processor).
 - Each process's `modules`: `name`, `base`, `size`, `entry` (DllMain, or
   null) and `builtin` (a built-in DLL; otherwise loaded from a file).
-- Its `threads`: `id`, `state` (`running`, `ready`, `waiting`,
-  `suspended` or `ended`), `cs`, `eip` and `esp`, `tib` and its selector
-  `fs`, `stack`, `last_error`, `priority`, `suspend_count`, `exit_code`
-  and `wait`: the `objects` waited for (with the process's handle of
-  each), whether it waits for `all`, `timeout_ms` left (null for
-  INFINITE) and the `critical_section` it waits to enter. `registers`
-  says where CS:EIP and ESP come from: `cpu` for the running thread,
-  `interrupted` while a hardware interrupt's real-mode handler runs in
-  its place, `saved` for the context kept while another thread runs.
+- Its `threads`: `id`, `state` (`running`, `ready`, `waiting`, `suspended`
+  or `ended`), `cs`, `eip` and `esp`, `tib` and its selector `fs`, `stack`,
+  `last_error`, `priority`, `suspend_count`, `exit_code` and `wait`: the
+  `objects` waited for (with the process's handle of each), whether it waits
+  for `all`, `timeout_ms` left (null for INFINITE), the `critical_section` it
+  waits to enter and the `system_lock_holder`, the thread that has the
+  DirectDraw surface locked that it waits for. `registers` says where CS:EIP
+  and ESP come from: `cpu` for the running thread, `interrupted` while a
+  hardware interrupt's real-mode handler runs in its place, `saved` for the
+  context kept while another thread runs.
 - Its `handles`: `handle`, `object` (its number in the system's table,
   the same in every process), `kind` (`dos`, `event`, `mutex`,
   `semaphore`, `thread`, `process`), `state` (an event's `signaled`, a
@@ -2574,7 +2575,9 @@ it:
   searches of the views for pages to give back (`view_sweeps`), counted
   whether they found any or not; each gives back at most a batch, so
   many more searches than pages given back means the views have little
-  left to give. Null until the built-in Windows has its memory.
+  left to give; and those written to their files when a view went or was
+  flushed (`view_written_back`). Null until the built-in Windows has its
+  memory.
 - `thread_times`: for each thread that has run (`id`, and `00000000`
   for the idle loop, when no thread could run), the emulated
   microseconds (`us`) and the instructions (`instructions`) it has had

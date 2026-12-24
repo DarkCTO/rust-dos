@@ -47,6 +47,8 @@ struct FakeHost {
     /// the game playing.
     inherited: Vec<Vec<crate::config::SettingKey>>,
     layer: Option<crate::games::ProfileLayer>,
+    /// The settings the player set (`settings_chosen`).
+    chosen: Vec<crate::config::SettingKey>,
     /// The drives `choose_image` was asked for.
     images: Vec<Option<u8>>,
     /// Whether CRT shaders are refused, as without OpenGL 3.
@@ -108,6 +110,11 @@ struct FakeHost {
     disc_answers: Vec<DiscAnswer>,
     disc_requests: Vec<DiscRequest>,
     disc_added: Vec<DiscGame>,
+    /// The installers made games of, with their names and folders; what
+    /// a game that only installs has on its C:, and the programs picked.
+    installs: Vec<(PathBuf, String, PathBuf)>,
+    unfinished: Option<Vec<crate::win32::installed::InstalledItem>>,
+    finished: Vec<(String, String)>,
     /// The configuration's known-good settings as `known_good` gives
     /// them, and the settings restoring them gives.
     known_good: Option<(String, crate::known_good::Check)>,
@@ -141,6 +148,7 @@ impl FakeHost {
             saved: vec![],
             inherited: vec![],
             layer: None,
+            chosen: vec![],
             images: vec![],
             no_shaders: false,
             games: vec![],
@@ -182,6 +190,9 @@ impl FakeHost {
             disc_answers: vec![],
             disc_requests: vec![],
             disc_added: vec![],
+            installs: vec![],
+            unfinished: None,
+            finished: vec![],
             pad: vec![],
             pad_saves: vec![],
             states_take_time: false,
@@ -255,6 +266,39 @@ impl Host for FakeHost {
             command: String::new(),
         });
         Ok(id)
+    }
+
+    fn add_installer_game(
+        &mut self,
+        installer: &Path,
+        name: &str,
+        folder: &Path,
+    ) -> Result<String, String> {
+        self.installs.push((installer.into(), name.to_string(), folder.into()));
+        let id = name.to_lowercase();
+        self.games.push(GameEntry {
+            id: id.clone(),
+            name: name.to_string(),
+            command: String::new(),
+        });
+        Ok(id)
+    }
+
+    fn unfinished_install(
+        &mut self,
+        _id: &str,
+    ) -> Option<Vec<crate::win32::installed::InstalledItem>> {
+        self.unfinished.clone()
+    }
+
+    fn finish_install(
+        &mut self,
+        id: &str,
+        item: &crate::win32::installed::InstalledItem,
+    ) -> Result<(), String> {
+        self.finished.push((id.to_string(), item.title.clone()));
+        self.unfinished = None;
+        Ok(())
     }
 
     fn add_installed_game(
@@ -343,6 +387,10 @@ impl Host for FakeHost {
         self.saved.push(settings.clone());
         self.inherited.push(inherit.to_vec());
         Ok(())
+    }
+
+    fn settings_chosen(&mut self, keys: &[crate::config::SettingKey]) {
+        self.chosen.extend_from_slice(keys);
     }
 
     fn profile_layer(&self) -> Option<crate::games::ProfileLayer> {
@@ -3427,7 +3475,7 @@ fn every_setting_page_and_dialog_has_help() {
         }
     }
     used.push(Item::MoreSettings.help());
-    for pick in [Pick::MountPath, Pick::SoundFont, Pick::Mt32Roms, Pick::Sc55Roms, Pick::ImportGame, Pick::ImagePath, Pick::AchievementsArchive, Pick::Manual, Pick::OverlayPath, Pick::DiscFolder] {
+    for pick in [Pick::MountPath, Pick::SoundFont, Pick::Mt32Roms, Pick::Sc55Roms, Pick::ImportGame, Pick::ImagePath, Pick::AchievementsArchive, Pick::Manual, Pick::OverlayPath, Pick::DiscFolder, Pick::InstallerFile, Pick::InstallFolder] {
         used.push(pick.help());
     }
     for id in &used {
@@ -3959,6 +4007,7 @@ fn the_modem_phonebook_lists_the_boards_and_copies_a_dial_command() {
         ui.key(UiKey::Char('y'), &mut host);
         assert!(!ui.is_open());
         assert_eq!(host.applied.last().map(|s| s.cpu), Some(changed));
+        assert_eq!(host.chosen, [("emulator", "cpu")]);
         assert_eq!(host.resets, 1);
     }
 
@@ -4087,6 +4136,9 @@ fn fetching_a_game_gives_its_profile_the_almanac_s_launch() {
     ui.key(UiKey::Enter, &mut host);
     assert_eq!(host.launches, std::slice::from_ref(&expected));
     assert_eq!(ui.settings.memsize, Some(64), "the settings are applied too");
+    // Saving leaves out the almanac's settings a program started with, but
+    // not those the player fetched to keep.
+    assert_eq!(host.chosen, [("emulator", "memsize")]);
     let (text, error) = status(&ui);
     assert!(!error && text.contains("its profile starts EI.EXE"), "{text}");
 
@@ -4756,10 +4808,10 @@ fn a_game_s_profile_is_made_from_the_folder_with_its_cd_images() {
     host.disc_games = true;
     let mut ui = opened(&host);
     ui.show_page(Page::Games);
-    assert_eq!(ui.row_count(), 3);
+    assert_eq!(ui.row_count(), 4, "and one from CD images or an installer file");
 
-    // Its row, the last, picks a folder; an image in it stands for it.
-    keys(&mut ui, &mut host, &[End, Enter]);
+    // The CD images' row picks a folder; an image in it stands for it.
+    keys(&mut ui, &mut host, &[End, Up, Enter]);
     let (browser, pick) = ui.browser.as_ref().expect("the file picker is open");
     assert_eq!(*pick, Pick::DiscFolder);
     assert!(browser.pick_dirs);
@@ -5055,6 +5107,23 @@ fn each_row_names_the_settings_it_changes() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A row changed tells the host each of its settings, the ones whose value
+/// stayed too: a Voodoo Graphics with more memory is a Voodoo Graphics
+/// still, whatever card the player's own settings have.
+#[test]
+fn a_changed_row_names_all_its_settings_to_the_host() {
+    use crate::voodoo::Board;
+    let mut host = FakeHost::new();
+    let mut ui = opened(&host);
+    ui.settings.voodoo.enabled = true;
+    ui.settings.voodoo.board = Board::Standard;
+    ui.show_page(Page::Emulator);
+    ui.row = ui.items().iter().position(|&i| i == Item::VoodooMemory).unwrap();
+    ui.key(UiKey::Right, &mut host);
+    assert_eq!(ui.settings.voodoo.board, Board::Max);
+    assert_eq!(host.chosen, Item::VoodooMemory.keys());
+}
+
 /// The layers of a game whose profile has `text`, over a configuration
 /// with `base`.
 fn layer(base: &str, text: &str) -> (Settings, crate::games::ProfileLayer) {
@@ -5074,6 +5143,7 @@ fn layer(base: &str, text: &str) -> (Settings, crate::games::ProfileLayer) {
         input: None,
         pad: None,
         choose_after: false,
+        installs: false,
         saves_lock: None,
         lan: None,
     };
@@ -5733,4 +5803,97 @@ fn the_fold_row_says_how_many_rare_rows_changed() {
             assert_eq!(rare.iter().filter(|l| *l == label).count(), 1, "{page:?}: {label:?}");
         }
     }
+}
+
+/// The Games page's row for an installer file opens the browser, and the
+/// file picked the form: the folder follows the name until the player
+/// gives one, and Install makes the profile and starts it.
+#[test]
+fn an_installer_file_becomes_a_game_that_starts_installing() {
+    let dir = std::path::absolute(crate::test_dir::path("ui-installer-game")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let installer = dir.join("dxball19.exe");
+    std::fs::write(&installer, "MZ").unwrap();
+    let mut host = FakeHost::new();
+    host.disc_games = true;
+    let mut ui = opened(&host);
+    ui.show_page(Page::Games);
+    ui.row = 3;
+    ui.key(UiKey::Enter, &mut host);
+    assert!(matches!(ui.browser, Some((_, Pick::InstallerFile))));
+    ui.browser = None;
+    ui.open_installer_game(&installer);
+    for _ in 0.."dxball19".len() {
+        ui.key(UiKey::Backspace, &mut host);
+    }
+    for c in "DX-Ball".chars() {
+        ui.key(UiKey::Char(c), &mut host);
+    }
+    let folder = |ui: &ConfigUi| ui.installer_game.as_ref().unwrap().folder.text();
+    assert_eq!(folder(&ui), dir.join("DX-Ball").display().to_string());
+    ui.key(UiKey::Tab, &mut host);
+    ui.key(UiKey::Char('2'), &mut host);
+    ui.key(UiKey::BackTab, &mut host);
+    ui.key(UiKey::Char('!'), &mut host);
+    let own = dir.join("DX-Ball2");
+    assert_eq!(folder(&ui), own.display().to_string(), "the player's own folder stays");
+    let mut g = Grid::new(80, 25);
+    ui.draw_installer_game(&mut g, 3..19);
+    ui.key(UiKey::Enter, &mut host);
+    assert!(ui.installer_game.is_none());
+    assert_eq!(host.installs, [(installer, "DX-Ball!".to_string(), own)]);
+    assert_eq!(host.launched, ["dx-ball!"]);
+    assert!(!ui.is_open(), "the window closes for the installer");
+}
+
+/// A game whose profile only runs its installer: Enter asks which of the
+/// programs installed starts it, and puts the pick into its profile. With
+/// nothing installed yet it runs the installer, as I does.
+#[test]
+fn a_game_that_only_installs_asks_for_its_program() {
+    let mut host = FakeHost::new();
+    host.games = vec![GameEntry {
+        id: "quake".to_string(),
+        name: "Quake".to_string(),
+        command: String::new(),
+    }];
+    let program = |title: &str| crate::win32::installed::InstalledItem {
+        title: title.to_string(),
+        path: format!("C:\\QUAKE\\{}", title),
+        program: true,
+        ..Default::default()
+    };
+    host.unfinished = Some(vec![program("QUAKE.EXE"), program("Q95.BAT")]);
+    let mut ui = opened(&host);
+    ui.show_page(Page::Games);
+    ui.row = 0;
+    ui.key(UiKey::Enter, &mut host);
+    assert!(ui.suggest.is_some() && host.launched.is_empty());
+    ui.key(UiKey::Esc, &mut host);
+    assert!(ui.suggest.is_none() && host.finished.is_empty(), "Esc changes nothing");
+    ui.key(UiKey::Enter, &mut host);
+    ui.key(UiKey::Down, &mut host);
+    ui.key(UiKey::Enter, &mut host);
+    assert_eq!(host.finished, [("quake".to_string(), "Q95.BAT".to_string())]);
+    assert!(host.added.is_empty(), "no second profile");
+    assert_eq!(status(&ui), ("Quake is ready: Enter launches it", false));
+    ui.key(UiKey::Enter, &mut host);
+    assert_eq!(host.launched, ["quake"], "it has its program now");
+
+    host.unfinished = Some(vec![program("QUAKE.EXE")]);
+    let mut ui = opened(&host);
+    assert!(!ui.show_unfinished("quake", &mut host), "its installer still runs");
+    host.running = false;
+    assert!(ui.show_unfinished("quake", &mut host), "at the prompt");
+    ui.key(UiKey::Char('i'), &mut host);
+    assert_eq!(host.launched, ["quake", "quake"], "I runs the installer again");
+    host.running = false;
+    host.launched.clear();
+    host.unfinished = Some(vec![]);
+    let mut ui = opened(&host);
+    ui.show_page(Page::Games);
+    ui.row = 0;
+    ui.key(UiKey::Enter, &mut host);
+    assert_eq!(host.launched, ["quake"], "nothing is installed yet");
 }
