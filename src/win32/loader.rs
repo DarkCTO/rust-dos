@@ -953,7 +953,21 @@ pub(super) fn extend_d3drm(
     base: u32,
     data: &[u8],
 ) -> Option<()> {
-    let at = base + stubs::RM_TEXT2;
+    for page in [stubs::RM_TEXT2, stubs::RM_TEXT3] {
+        extend_d3drm_by(bus, memory, stub_pages, base, page, data)?;
+    }
+    Some(())
+}
+
+fn extend_d3drm_by(
+    bus: &mut Bus,
+    memory: &mut Memory,
+    stub_pages: &mut Vec<u32>,
+    base: u32,
+    page: u32,
+    data: &[u8],
+) -> Option<()> {
+    let at = base + page;
     let r = memory.region(at)?;
     if r.start != base || r.kind != super::memory::MEM_IMAGE || r.end() < at + PAGE {
         return None;
@@ -969,7 +983,7 @@ pub(super) fn extend_d3drm(
     if memory.entry(bus, at).is_some_and(|entry| entry != 0) {
         return None;
     }
-    let bytes = data.get(stubs::RM_TEXT2 as usize..(stubs::RM_TEXT2 + PAGE) as usize)?;
+    let bytes = data.get(page as usize..(page + PAGE) as usize)?;
     memory.commit(bus, at, PAGE, USER)?;
     memory.write(bus, at, bytes)?;
     memory
@@ -1009,18 +1023,26 @@ fn attach_builtin(
             .is_some_and(|phys| process.stub_pages.contains(&(phys >> 12)));
     if !mapped {
         memory.reserve_image(Some(dll.base), size, SHARED, SYSTEM)?;
-        memory.commit(bus, dll.base, size.next_multiple_of(PAGE), USER)?;
-        // Read only but for its variables.
-        for section in built.headers.sections.iter().filter(|s| s.writable()) {
-            let end = section.rva + section.mapped_size();
-            for page in (section.rva..end).step_by(PAGE as usize) {
-                if !memory.set_protection(bus, dll.base + page, PAGE_READWRITE) {
-                    return None;
-                }
-            }
-        }
-        for page in (dll.base..dll.base + size).step_by(PAGE as usize) {
+    }
+    // A mapping from a state of an older build can have fewer pages, in
+    // the same reservation.
+    if memory.region(dll.base)?.end() < dll.base + size {
+        return None;
+    }
+    for page in (dll.base..dll.base + size).step_by(PAGE as usize) {
+        if memory.entry(bus, page).is_none_or(|entry| entry == 0) {
+            memory.commit(bus, page, PAGE, USER)?;
             process.stub_pages.push(memory.translate(bus, page)? >> 12);
+        }
+    }
+    // Read only but for its variables, which can be where an older image
+    // has its exports.
+    for section in built.headers.sections.iter().filter(|s| s.writable()) {
+        let end = section.rva + section.mapped_size();
+        for page in (section.rva..end).step_by(PAGE as usize) {
+            if !memory.set_protection(bus, dll.base + page, PAGE_READWRITE) {
+                return None;
+            }
         }
     }
     if dll.name == "D3DRM.DLL" {
@@ -2324,10 +2346,11 @@ mod tests {
         for _ in 0..2 {
             let at = super::attach_builtin(bus, &mut memory, &mut process, index);
             assert_eq!(at, Some(base));
-            assert_eq!(process.stub_pages.len(), 5);
+            assert_eq!(process.stub_pages.len(), 6);
             let protect = |offset| protection(memory.entry(bus, base + offset).unwrap());
             assert_eq!(protect(0x2000), Some(PAGE_READWRITE));
             assert_eq!(protect(0x4000), Some(PAGE_EXECUTE_READ));
+            assert_eq!(protect(0x5000), Some(PAGE_EXECUTE_READ));
             assert_eq!(super::peek_32(bus, &memory, base + 0x2020), Some(0));
             let addr = stubs::vtable_address(index, 14);
             assert_eq!(super::peek_32(bus, &memory, addr), Some(base + 0x4000));
