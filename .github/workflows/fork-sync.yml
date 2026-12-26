@@ -8,8 +8,10 @@ name: Fork sync
 # - exo/combined (upstream with the fork's fix branches): pushed when the
 #   merge is clean and the result builds.
 # A merge with conflicts is aborted and that branch is left as it was; it,
-# a failed build or a refused push fails the run, with what went wrong in
-# its summary. The fork's issues are only for games, so it opens none.
+# a failed build or a refused push fails the job, with what went wrong in
+# its summary. The run still passes (`continue-on-error`), as GitHub mails
+# the owner about failed runs. The fork's issues are only for games, so it
+# opens none.
 #
 # A push that changes a file under .github/workflows (upstream's often do)
 # needs a token with the `workflow` scope, which GITHUB_TOKEN can't have:
@@ -36,6 +38,8 @@ jobs:
     if: github.repository == 'DarkCTO/rust-dos'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # No mail about a merge that needs a hand: see the top.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
