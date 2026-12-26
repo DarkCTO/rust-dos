@@ -127,7 +127,7 @@ pub(crate) mod vfw;
 mod wing32;
 pub(crate) use wing32::{
     create_halftone_palette16 as wing_create_halftone_palette, dib_section_bits,
-    info_header as wing_info_header, stretch_blt as wing_stretch_blt,
+    info_header as wing_info_header, mend_wing_blocks, stretch_blt as wing_stretch_blt,
 };
 mod wininet;
 pub(crate) mod winmm;
@@ -1899,6 +1899,7 @@ fn start(cpu: &mut Cpu) {
     nls::start(win32);
     if first {
         screen::log_depth_fallback(cpu);
+        cpu.bus.joystick.windows_starts();
     }
     dll_files::sync(&mut cpu.bus);
     dll_files::show_fonts(&mut cpu.bus);
