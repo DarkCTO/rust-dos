@@ -90,12 +90,23 @@ const INI_FILES: [(&str, &str); 2] = [
     ),
 ];
 
+/// Whether the built-in DLL `name` has no file in the system directory, and
+/// no version for the functions that ask for a file's: URLMON.DLL and
+/// CTL3D32.DLL. The built-in ones lack functions, and a setup that found
+/// Windows 98 SE's version of the file here would leave its own copy out,
+/// which the loader takes before the built-in one
+/// (`loader::supplied_wins`).
+pub(super) fn has_no_file(name: &str) -> bool {
+    [super::urlmon::DLL.name, super::ctl3d32::DLL.name].contains(&name)
+}
+
 /// The built-in DLLs there are, by their places in `DLLS`.
 fn present(bus: &Bus) -> Vec<usize> {
     if !bus.win32.shown() {
         return Vec::new();
     }
     (0..DLLS.len())
+        .filter(|&i| !has_no_file(DLLS[i].name))
         .filter(|&i| loader::builtin_for(bus, DLLS[i].name) == Some(i))
         .collect()
 }
@@ -113,6 +124,22 @@ fn codecs(bus: &Bus) -> Vec<&'static str> {
     super::msacm32::codec_files::NAMES
         .into_iter()
         .filter(|name| loader::guest_file(bus, name).is_none())
+        .collect()
+}
+
+/// The forwarder files there are of Windows `version` (forwarders.rs):
+/// none while the built-in Windows is hidden, and none of a name the
+/// `windows_dll_folder` folder has that gives way to the folder's DLL
+/// (`Forwarder::folder_first`). LoadLibrary looks on the disks before the
+/// folder (`loader::load_module`), so a file shown here would be loaded
+/// in place of the folder's DLL.
+fn forwarder_files(bus: &Bus, version: WindowsVersion) -> Vec<&'static str> {
+    if !bus.win32.shown() {
+        return Vec::new();
+    }
+    forwarders::of(version)
+        .filter(|f| !f.folder_first || loader::guest_file(bus, f.name).is_none())
+        .map(|f| f.name)
         .collect()
 }
 
@@ -163,6 +190,7 @@ pub fn sync(bus: &mut Bus) {
         present(bus),
         codecs(bus),
         directx(bus, version),
+        forwarder_files(bus, version),
         entries,
         waits,
     );
@@ -183,8 +211,8 @@ pub fn sync(bus: &mut Bus) {
     if shown {
         files.extend(regsvr32.clone());
         files.extend(
-            forwarders::FORWARDERS
-                .iter()
+            forwarders::of(version)
+                .filter(|f| wanted.4.contains(&f.name))
                 .map(|f| (f.name.to_string(), forwarders::file(f, version).into())),
         );
         files.extend(builtin16::MODULES.iter().enumerate().map(|(i, def)| {
@@ -317,13 +345,15 @@ fn programs(bus: &Bus) -> Vec<(String, Bytes)> {
 
 /// The DLLs the system directory shows and the version of Windows they
 /// are of, the codec files it shows (`codecs`), DirectX's files it shows
-/// (`directx`), where the NAT helpers' code jumps into DPNET
+/// (`directx`), the forwarder files it shows (`forwarder_files`), where
+/// the NAT helpers' code jumps into DPNET
 /// (`dpnet::nathelp::entries`), which a loaded state's older image of
 /// DPNET moves, and whether the built-in Windows waits to start on demand
 /// (`sync`).
 pub(super) type Shown = (
     WindowsVersion,
     Vec<usize>,
+    Vec<&'static str>,
     Vec<&'static str>,
     Vec<&'static str>,
     super::directx_files::NatEntries,

@@ -181,8 +181,8 @@ pub(crate) struct Args {
 
     /// With --deterministic, run as fast as the host can rather than at
     /// real time: each host frame runs one input tick (10 ms) of emulated
-    /// time and doesn't wait for the next. The run is the same; the sound
-    /// is muted
+    /// time, or a sixtieth of a second while OpenGL draws a 3D card, and
+    /// doesn't wait for the next. The run is the same; the sound is muted
     #[arg(long, requires = "deterministic")]
     pub(crate) unpaced: bool,
 
@@ -220,6 +220,11 @@ pub(crate) struct Args {
     /// configuration files, or one of them)
     #[arg(long, value_name = "PATH")]
     pub(crate) import: Option<std::path::PathBuf>,
+
+    /// Let the game of --import use the drives of its configuration that
+    /// are outside its own folder, which are left out otherwise
+    #[arg(long, requires = "import")]
+    pub(crate) allow_outside_drives: bool,
 
     /// Relay LAN rooms for other rust-dos instances on this UDP port,
     /// without starting the emulator
@@ -562,7 +567,8 @@ pub(crate) struct RunArgs {
     #[arg(long, default_value_t = 100_000)]
     pub(crate) cycles: u32,
 
-    /// The machine's memory in MB [default: 16, the 486's]
+    /// The machine's memory in MB [default: 16, the 486's, or 64 with
+    /// --builtin-windows]
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=256))]
     pub(crate) mem: Option<u32>,
 

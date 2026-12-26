@@ -13,11 +13,19 @@ mod browser;
 mod cheats;
 mod dialog;
 mod badge;
+mod disc_game;
+pub use disc_game::{DiscAnswer, DiscGame, DiscJob, DiscRequest};
+use disc_game::{DiscRow, DiscView};
+mod almanac_box;
+pub use almanac_box::{AlmanacAnswer, AlmanacQuestion};
+mod installer_game;
+use installer_game::{InstallerField, InstallerView};
 mod draw;
 pub use draw::{zoom, zoomed};
 mod drives;
 mod games;
 mod glide;
+mod glide_box;
 mod help;
 pub mod hotkey_help;
 mod host;
@@ -25,6 +33,7 @@ mod hotkeys_page;
 mod image;
 mod installed;
 mod input;
+mod insert_disc;
 mod item;
 mod known_good;
 mod launch;
@@ -32,6 +41,7 @@ mod manual;
 mod origin;
 pub mod osd;
 pub mod osk;
+mod outside_box;
 pub mod pad;
 mod pad_editor;
 mod perf;
@@ -237,7 +247,6 @@ impl Page {
                 KeyboardLayout,
                 // Settings known to work, for a game that doesn't.
                 AlmanacFetch,
-                AlmanacAuto,
                 AlmanacReport,
                 GameFixes,
                 // The machine a game needs: video and 3D cards, processor,
@@ -247,12 +256,16 @@ impl Page {
                 Voodoo,
                 VoodooMemory,
                 VoodooScale,
+                // Above the row it shows from 2x up, so that the rows a
+                // key or a click goes to stay where they are.
+                ToadForceScale,
                 VoodooScaleShader,
                 VoodooMsaa,
                 VoodooDither,
                 VoodooAnisotropy,
                 VoodooTextureSampling,
                 VoodooGamma,
+                VoodooGlideFile,
                 VoodooOverlay,
                 PowerVr,
                 PowerVrFilter,
@@ -303,7 +316,9 @@ impl Page {
                 SaveShellHistory,
                 Post,
                 PortableMode,
+                // What goes online as rust-dos or a game starts.
                 VersionCheck,
+                Almanac,
             ],
             Page::Sound => &[
                 SbType, SbPorts, Cms, Awe32Rom, Awe32Download, Awe32Ram, Opl, Gus, GusPorts, GusDrive, UltraDir, Midi,
@@ -397,12 +412,20 @@ pub(super) enum Pick {
     ImportGame,
     /// Where a new disk image goes.
     ImagePath,
+    /// The disc to put in a drive (insert_disc.rs).
+    Disc,
     /// The archive a game came in, for RetroAchievements.
     AchievementsArchive,
     /// A document or picture, one of a game's manuals.
     Manual,
     /// The folder a mounted drive's changes go to.
     OverlayPath,
+    /// The folder with a game's disc images, to make its profile from.
+    DiscFolder,
+    /// A game's installer, to make its profile from, and the folder it
+    /// installs into.
+    InstallerFile,
+    InstallFolder,
 }
 
 struct Status {
@@ -460,6 +483,10 @@ enum Target {
     PhoneRow(usize),
     /// A line of the almanac's list.
     AlmanacRow(usize),
+    /// A line of the profile made from a game's disc images.
+    DiscRow(DiscRow),
+    /// A control of the profile made from an installer file.
+    InstallerField(InstallerField),
     /// A value of the popup list, and the rest of it.
     PopupRow(usize),
     Popup,
@@ -506,6 +533,12 @@ pub struct ConfigUi {
     /// The question before a board's Glide DOS overlay is downloaded,
     /// and the download going on.
     confirm_glide: Option<&'static crate::voodoo::overlay::Overlay>,
+    /// The question about a game's own overlay (glide_box.rs).
+    glide_box: Option<glide_box::GlideBox>,
+    /// The question about a game's drives (outside_box.rs).
+    outside_box: Option<outside_box::OutsideBox>,
+    /// The question about the almanac's settings (almanac_box.rs).
+    almanac_box: Option<almanac_box::AlmanacBox>,
     /// The known-good settings' revision and how the configuration in
     /// use compares with them (`Host::known_good`), and the question
     /// before they are restored.
@@ -549,6 +582,8 @@ pub struct ConfigUi {
     manual: Option<manual::ManualView>,
     /// The ways to start a game being launched (launch.rs).
     chooser: Option<launch::Chooser>,
+    /// The disc to put in a drive, picked over the program (Ctrl+F4).
+    insert_disc: Option<insert_disc::InsertDisc>,
     /// A game launch awaiting confirmation to close the running program.
     confirm_launch: Option<launch::PendingLaunch>,
     /// Where the manuals were left, for opening them there again.
@@ -621,6 +656,13 @@ pub struct ConfigUi {
     /// The almanac's games and their settings, to fetch from or report to
     /// (almanac.rs).
     almanac: Option<AlmanacView>,
+    /// A game's profile being made from its disc images (disc_game.rs).
+    disc_game: Option<DiscView>,
+    /// One being made from an installer file (installer_game.rs).
+    installer_game: Option<InstallerView>,
+    /// Whether the host makes both (`Host::makes_disc_games`): the Games
+    /// page has a row for each.
+    disc_games: bool,
     /// The sound visualizer while it shows (sound_viz.rs).
     sound_viz: Option<sound_viz::SoundViz>,
     /// The front end's hotkeys, which the window's texts name: the
@@ -706,6 +748,7 @@ impl ConfigUi {
             notice: None,
             manual: None,
             chooser: None,
+            insert_disc: None,
             confirm_launch: None,
             manual_places: manual::Places::default(),
             pixel_scale: (1.0, 1.0),
@@ -739,6 +782,9 @@ impl ConfigUi {
             phonebook: None,
             phone_catalog: phonebook::Catalog::default(),
             almanac: None,
+            disc_game: None,
+            installer_game: None,
+            disc_games: false,
             sound_viz: None,
             hotkeys: crate::hotkeys::HotkeySettings::default().table(),
             hotkeys_page: hotkeys_page::HotkeysPage::default(),
@@ -749,6 +795,9 @@ impl ConfigUi {
             confirm_sc55: None,
             sc55_download: None,
             confirm_glide: None,
+            glide_box: None,
+            outside_box: None,
+            almanac_box: None,
             known_good: None,
             confirm_known_good: false,
             glide_download: None,
@@ -768,7 +817,15 @@ impl ConfigUi {
     /// (`runs_on_page`). A manual or a launch's question over the page
     /// pauses it all the same; nothing does with `false`.
     pub fn pauses_machine(&self) -> bool {
-        let over = self.manual.is_some() || self.chooser.is_some() || self.confirm_launch.is_some();
+        let over = self.manual.is_some()
+            || self.chooser.is_some()
+            || self.insert_disc.is_some()
+            || self.confirm_launch.is_some()
+            || self.outside_box.is_some();
+        // The program waits for the box's answer whatever the setting.
+        if self.open && (self.glide_box.is_some() || self.almanac_box.is_some()) {
+            return true;
+        }
         self.open
             && self.settings.pause_in_settings != PauseInSettings::Never
             && (over || !self.runs_on_page())
@@ -799,7 +856,11 @@ impl ConfigUi {
             && self.pauses_machine()
             && self.manual.is_none()
             && self.chooser.is_none()
+            && self.insert_disc.is_none()
             && self.confirm_launch.is_none()
+            && self.glide_box.is_none()
+            && self.outside_box.is_none()
+            && self.almanac_box.is_none()
     }
 
     /// What the window keeps up to date while it is open, for the frontend
@@ -821,6 +882,7 @@ impl ConfigUi {
         self.poll_scenes(host);
         self.poll_phonebook();
         self.poll_almanac();
+        self.poll_disc_game(host);
     }
 
     /// Download the AWE32's ROM on a thread of its own, into rust-dos's
@@ -948,10 +1010,13 @@ impl ConfigUi {
         self.scenes = None;
         self.phonebook = None;
         self.almanac = None;
+        self.disc_game = None;
+        self.installer_game = None;
         self.help = None;
         self.put_away_manual();
         self.manual = None;
         self.chooser = None;
+        self.insert_disc = None;
         self.confirm_launch = None;
         self.confirm_delete = None;
         self.confirm_sc55 = None;
@@ -986,7 +1051,11 @@ impl ConfigUi {
         self.put_away_manual();
         self.manual = None;
         self.chooser = None;
+        self.insert_disc = None;
         self.confirm_launch = None;
+        self.glide_box = None;
+        self.outside_box = None;
+        self.almanac_box = None;
         self.suggest = None;
         self.layer = None;
     }
@@ -998,6 +1067,7 @@ impl ConfigUi {
 
     fn confirm_launch_request(&mut self, id: &str, variant: Option<String>, tool: bool, variant_selected: bool) {
         self.chooser = None;
+        self.insert_disc = None;
         self.status = None;
         self.confirm_launch = Some(launch::PendingLaunch { id: id.to_string(), variant, tool, variant_selected });
     }
@@ -1078,7 +1148,8 @@ impl ConfigUi {
         };
         let rows: Vec<Item> = self.page.items().iter().filter(shown).copied().collect();
         let default = Settings::default();
-        let changed = crate::config::changed_keys(&self.settings, &default, self.home.as_deref());
+        let changed =
+            crate::config::changed_values(&self.settings, &default, self.home.as_deref());
         let differs = |item: &Item| item.keys().iter().any(|key| changed.contains(key));
         (rows.len(), rows.iter().filter(|item| differs(item)).count())
     }

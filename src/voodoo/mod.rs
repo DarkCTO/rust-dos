@@ -62,12 +62,16 @@
 //     IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
 //     OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
 //     IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+// DOSBox-X's voodoo_interface.cpp, voodoo.cpp and pci_bus.cpp are under the
+// GPL 2.0 or later: Copyright (C) 2002-2021 The DOSBox Team.
 
 pub mod backlog;
 pub mod banshee;
 pub mod blit;
 pub mod chip;
 pub mod cmdfifo;
+pub mod float_triangle;
 #[cfg(feature = "voodoo-gl")]
 pub mod gl;
 pub mod gpu;
@@ -322,6 +326,9 @@ pub struct VoodooSettings {
     /// (`voodoo_readback=gpu`), or what the software renderer draws from
     /// the same commands (`exact`).
     pub gpu_reads: bool,
+    /// What a GLIDE2X.OVL of a game's that is for another board gives
+    /// (`voodoo_glide_file`).
+    pub glide_file: overlay::GlideFile,
 }
 
 impl Default for VoodooSettings {
@@ -337,6 +344,7 @@ impl Default for VoodooSettings {
             gamma: None,
             dither: true,
             gpu_reads: true,
+            glide_file: overlay::GlideFile::Ask,
         }
     }
 }
@@ -735,6 +743,9 @@ pub struct Voodoo {
     pub(crate) bus_writes: u64,
     runs: u64,
     run_writes: u64,
+    /// Triangles drawn whole (`float_triangle`), without the writes that
+    /// would make them.
+    whole_triangles: u64,
     /// Whether the display wants the card's picture from its memory,
     /// which it doesn't while the OpenGL renderer draws it.
     software_picture: bool,
@@ -880,6 +891,7 @@ impl Voodoo {
             bus_writes: 0,
             runs: 0,
             run_writes: 0,
+            whole_triangles: 0,
             software_picture: true,
             mirror: watch::WatchedRefCell::new(None),
             gpu_reads: false,
@@ -1200,7 +1212,8 @@ impl Voodoo {
 
     /// The same where what comes reads only `ranges` of the memory's
     /// bytes (`catch_up_in`). The rows of the 3D buffers read back there
-    /// turn hot (`gpu_catch_up_hot`).
+    /// turn hot if the program waits for them too often
+    /// (`gpu_catch_up_hot`).
     pub(crate) fn flush_in(&mut self, ranges: &[(u32, u32)]) {
         for &(start, end) in ranges {
             self.gpu_catch_up_hot(start, end);
@@ -1935,6 +1948,7 @@ impl Voodoo {
     /// is shown at once past it, and what was drawn after its mark stays
     /// noted for when it shows its buffer.
     fn shown_up_to(&mut self, mark: Option<u64>) {
+        self.gpu_shown();
         self.front_jobs = mark;
         if let Some(mark) = mark {
             let waiting = self.swap_marks.iter().flatten().copied().min();
@@ -2465,6 +2479,9 @@ impl Voodoo {
         // The memory loaded is newer than anything on the GPU.
         self.gpu.get_mut().tracker.mark_all();
         self.gpu_behind.set(false);
+        if crate::deterministic::active() {
+            self.gpu_loaded();
+        }
         if let Some(mirror) = self.mirror.get_mut() {
             mirror.invalidate();
             mirror.forget_textures();
@@ -2491,8 +2508,8 @@ impl Voodoo {
     }
 
     /// Whether the display wants the card's picture from its memory (the
-    /// OpenGL renderer draws it otherwise): screenshots and recordings,
-    /// the debugger, overlays that mix with it.
+    /// OpenGL renderer draws it otherwise): screenshots, recordings and
+    /// overlays that mix with it.
     pub fn set_software_picture(&mut self, on: bool) {
         if on && !self.software_picture {
             self.display_dirty = true;
@@ -2816,6 +2833,7 @@ impl Voodoo {
         v["write_runs"] = self.runs.into();
         v["raster_states"] = self.raster_states.into();
         v["run_writes"] = self.run_writes.into();
+        v["whole_triangles"] = self.whole_triangles.into();
         v["gpu_writes_ahead"] = self.gpu_writes_ahead.get().into();
         v
     }

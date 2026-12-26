@@ -16,15 +16,17 @@
 //! read from the DLLs of a Windows 98 SE installation, with DirectX 9.0c
 //! installed from its redistributable, in import table order. MFC42
 //! comes from the same directory on the Windows 98 SE reference
-//! machine, read as fixtures/probe-mfc42-dialog describes. Delay-load
-//! imports, which Windows loads only when they are first called, are
-//! left out. A DLL that imports nothing (KERNEL32.DLL, IMM32.DLL), or
-//! that Windows 98 SE doesn't have (GLIDE2X.DLL, GLIDE3X.DLL,
-//! WING32.DLL), has no entry. The table applies to Windows 98 SE alone:
-//! Windows 95's DLLs (#4102) and the first edition of Windows 98's,
-//! whose shell DLLs came with an older Internet Explorer, haven't been
-//! read, so under those only the MFC42 redistributable brings its
-//! imports with it.
+//! machine, read as fixtures/probe-mfc42-dialog describes, and STREAMCI
+//! from the probe in fixtures/probe-streamci-setup. RASAPI32's are in
+//! a log of fixtures/probe-rasapi32, and URLMON's in
+//! fixtures/probe-urlmon-server's README. Delay-load imports, which Windows
+//! loads only when they are first called, are left out. A DLL that
+//! imports nothing (KERNEL32.DLL, IMM32.DLL), or that Windows 98 SE
+//! doesn't have (GLIDE2X.DLL, GLIDE3X.DLL, WING32.DLL), has no entry. The
+//! table applies to Windows 98 SE alone: Windows 95's DLLs (#4102) and
+//! the first edition of Windows 98's, whose shell DLLs came with an older
+//! Internet Explorer, haven't been read, so under those only the MFC42
+//! redistributable brings its imports with it.
 
 /// Whether the table applies under `version`: Windows 98 SE's.
 pub(super) fn applies(version: crate::config::WindowsVersion) -> bool {
@@ -88,6 +90,7 @@ static IMPORTS: &[(&str, &[&str])] = &[
             "SHELL32.DLL",
         ],
     ),
+    ("CTL3D32.DLL", &["KERNEL32.DLL", "USER32.DLL", "GDI32.DLL"]),
     (
         "D3D8.DLL",
         &[
@@ -361,6 +364,22 @@ static IMPORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "RASAPI32.DLL",
+        &[
+            "KERNEL32.DLL",
+            "GDI32.DLL",
+            "USER32.DLL",
+            "ADVAPI32.DLL",
+            "MPR.DLL",
+            "NETAPI32.DLL",
+            "TAPI32.DLL",
+            "MSPWL32.DLL",
+            "SVRAPI.DLL",
+            "SECUR32.DLL",
+            "WSOCK32.DLL",
+        ],
+    ),
+    (
         "RICHED20.DLL",
         &[
             "CRTDLL.DLL",
@@ -435,6 +454,16 @@ static IMPORTS: &[(&str, &[&str])] = &[
         &["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL", "ADVAPI32.DLL"],
     ),
     (
+        "STREAMCI.DLL",
+        &[
+            "SETUPAPI.DLL",
+            "OLE32.DLL",
+            "MSVCRT.DLL",
+            "ADVAPI32.DLL",
+            "KERNEL32.DLL",
+        ],
+    ),
+    (
         "TAPI32.DLL",
         &[
             "USER32.DLL",
@@ -442,6 +471,18 @@ static IMPORTS: &[(&str, &[&str])] = &[
             "ADVAPI32.DLL",
             "MSVCRT.DLL",
             "RPCRT4.DLL",
+        ],
+    ),
+    (
+        "URLMON.DLL",
+        &[
+            "OLE32.DLL",
+            "SHLWAPI.DLL",
+            "USER32.DLL",
+            "GDI32.DLL",
+            "ADVAPI32.DLL",
+            "KERNEL32.DLL",
+            "VERSION.DLL",
         ],
     ),
     ("USER32.DLL", &["KERNEL32.DLL", "GDI32.DLL", "ADVAPI32.DLL"]),

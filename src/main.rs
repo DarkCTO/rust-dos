@@ -67,7 +67,9 @@ use rust_dos::hardware::Hardware;
 use rust_dos::hostframes::Phase;
 use rust_dos::hotkeys::Action;
 use rust_dos::profile::{self, Zone};
+use rust_dos::soundwatch::Helper;
 use rust_dos::savestate::{self, slots};
+use rust_dos::voodoo::overlay::Tell;
 use rust_dos::win32::installed::Request;
 
 use crate::args::{Args, Command};
@@ -184,6 +186,13 @@ fn known_good_command(args: args::KnownGoodArgs) -> i32 {
 }
 
 fn main() -> Result<ExitCode, String> {
+    // Libraries loaded by name come from the program's folder, Windows'
+    // and PATH, and not from the current folder, which can be a game's.
+    #[cfg(windows)]
+    // SAFETY: an empty wide string, which Windows copies.
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW([0u16].as_ptr());
+    }
     let mut args = startup::parse_args(command_line::args());
     rust_dos::hostdirs::init_portable(args.portable)?;
     match args.command.take() {
@@ -194,6 +203,7 @@ fn main() -> Result<ExitCode, String> {
                 Ok(taken) => taken,
                 Err(code) => std::process::exit(code),
             };
+            config_file::keep_from_machine(None);
             let code = rust_dos::cli::run(rust_dos::cli::RunOptions {
                 command: run.command,
                 dir: run.dir.unwrap_or_else(|| std::path::PathBuf::from(".")),
@@ -307,7 +317,7 @@ fn main() -> Result<ExitCode, String> {
             .then(rust_dos::version_check::Check::start);
     // A game to launch: its profile, read now so its memory size is the
     // machine's.
-    let (startup_game, memory) = match game_to_launch(&args, &config, &settings) {
+    let (startup_game, memory, mut outside) = match game_to_launch(&args, &config, &settings) {
         Ok(found) => found,
         Err(e) => return Ok(startup::start_failed(&args, &e)),
     };
@@ -331,6 +341,8 @@ fn main() -> Result<ExitCode, String> {
         headset.mode = rust_dos::vr::VrMode::Headset;
     }
     display::before_headset(&headset);
+    // Before anything of OpenGL's is loaded (`soundwatch::Helper`).
+    let sound_helper = if args.deterministic { None } else { Helper::start() };
     let sdl_context = sdl3::init().map_err(|e| e.to_string())?;
     let video_subsystem = sdl_context.video().map_err(|e| e.to_string())?;
     // Without a desktop session (started over SSH, say) SDL draws on the
@@ -403,6 +415,9 @@ fn main() -> Result<ExitCode, String> {
         Ok(cpu) => cpu,
         Err(e) => return Ok(startup::start_failed(&args, &e)),
     };
+    if let Some(helper) = &sound_helper {
+        helper.serve(&mut cpu.bus.audio_feed.looks);
+    }
     if let Some(path) = &args.trace_3d {
         rust_dos::win32::trace3d::start(&mut cpu, path)
             .map_err(|e| format!("The 3D trace can't be written to {}: {}", path.display(), e))?;
@@ -441,10 +456,16 @@ fn main() -> Result<ExitCode, String> {
         title: None,
         known_good: None,
         autoexec: config.autoexec.clone(),
+        foreign: config.kept_to.is_some(),
         settings: settings.clone(),
         drives: mounted_drives(&cpu),
+        almanac: None,
     };
     saved.report_sources(&mut cpu, None);
+    config_file::tell_left_out(&mut cpu, &config.left_out);
+    if let Some(source) = config.source.as_ref().filter(|_| config.kept_to.is_some()) {
+        config_file::tell_unused_library(&mut cpu, source);
+    }
     if let Some(source) = &config.source {
         // A game started with --game has metadata of its own.
         let show = settings.known_good_notice && startup_game.is_none();
@@ -456,6 +477,8 @@ fn main() -> Result<ExitCode, String> {
     let mut shown_title = None;
     let mut dbg = start_debug_hub(&mut cpu, &args, &det, &settings)?;
     run_lock::record_server(&mut run_lock, dbg.server());
+    let server = dbg.server().map(|(_, addr)| addr);
+    run_lock::keep_machine_from_servers(&args, config.run_lock.as_ref(), server);
     dbg.display = display.renderer().to_string();
     dbg.display_gl = display.gl_context();
     // The keys a game's profile presses, as last stepped in deterministic
@@ -490,6 +513,9 @@ fn main() -> Result<ExitCode, String> {
     // Paces emulated time against the wall clock, one frame at a time.
     cpu.bus.set_cycles_per_ms(settings.cycles.initial_cycles());
     let mut pacer = timer::Pacer::for_settings(&settings, std::time::Instant::now());
+    if det.is_none() {
+        pacer.show_each_frame();
+    }
     // `--unpaced` (which needs `--deterministic`): a tick of emulated time
     // a host frame, as fast as the host goes.
     if args.unpaced {
@@ -512,6 +538,8 @@ fn main() -> Result<ExitCode, String> {
     // What the hotkeys did, over the picture, and whether the machine is
     // paused (Alt+Pause).
     let mut osd = Osd::new();
+    // The hint about paging that the messages were given (`Osd::remark`).
+    let mut paging_hint: Option<rust_dos::win32::memory_hint::Hint> = None;
     let mut paused = false;
     // The list of the hotkeys (hotkey_help) over the paused machine while
     // it shows (`HelpPause`); the click that closed it, whose release the
@@ -531,10 +559,13 @@ fn main() -> Result<ExitCode, String> {
     }
     // The game launched from its profile and not ended yet.
     let mut game: Option<ActiveGame> = None;
-    // Programs started with the almanac's settings (`almanac_auto`).
-    let mut almanac_auto = main_almanac::AutoApply::default();
+    // Games looked up in the almanac as they start (`almanac`).
+    let mut lookups = main_almanac::AutoApply::new();
+    let mut look_up: Option<main_almanac::Launch> = None;
+    let mut almanac_said: Option<config_ui::AlmanacAnswer> = None;
     // A game whose ways to start are to be offered (launch.rs).
     let mut choose: Option<String> = None;
+    let mut disc_notices = rust_dos::disc_sets::Notices::default();
     // A game requested outside the settings window while DOS is busy.
     let mut confirm_launch: Option<String> = None;
     // The keys the game's profile presses as it starts, and whether they
@@ -591,7 +622,7 @@ fn main() -> Result<ExitCode, String> {
     // The save states, in `states` beside the configuration file: the slot
     // Ctrl+F1 saves to and Ctrl+F2 loads (Ctrl+F3 picks another), and the
     // results of the threads writing them.
-    let states_root = rust_dos::hostdirs::library_dir(saved.file.as_deref())
+    let states_root = config_file::own_library(saved.file.as_deref())
         .map(|dir| dir.join("states"))
         .or_else(|| config::user_dir().map(|dir| dir.join("states")));
     let mut slot: u8 = 1;
@@ -690,6 +721,9 @@ fn main() -> Result<ExitCode, String> {
                 game: &mut game,
                 choose: &mut choose,
                 confirm_launch: &mut confirm_launch,
+                outside: &mut outside,
+                look_up: &mut look_up,
+                almanac_said: &mut almanac_said,
                 autoinput: &mut autoinput,
                 autoinput_fast: &mut autoinput_fast,
                 padmap: &mut padmap,
@@ -703,6 +737,7 @@ fn main() -> Result<ExitCode, String> {
                 args: &args,
                 clipboard: &host_clipboard,
                 started: &started,
+                disc_notices: &mut disc_notices,
             }
         };
     }
@@ -720,6 +755,25 @@ fn main() -> Result<ExitCode, String> {
                 ui.open(&current, file, &host!());
                 // The Start Menu is read when the Games page shows.
                 ui.read_installed(&mut host!());
+            }
+        };
+    }
+    // Ctrl+F4: the next disk in the drives mounted from lists of images, as
+    // in DOSBox, or have the player pick one (`Bus::next_disc`).
+    macro_rules! next_disc {
+        () => {
+            let (messages, choose) = host!().next_disc();
+            if let Some(drive) = choose {
+                if !ui.is_open() {
+                    toggle_ui!();
+                }
+                if !ui.show_insert_disc(drive, &host!()) {
+                    ui.close();
+                }
+            } else if ui.is_open() {
+                ui.drives_changed(&host!(), &messages.join("; "));
+            } else {
+                osd.show(messages.join("; "));
             }
         };
     }
@@ -784,7 +838,7 @@ fn main() -> Result<ExitCode, String> {
         if games::launch_choices(dir, text).is_some() {
             choose = Some(entry.id.clone());
         } else {
-            match host!().start_game(&entry.id, text, dir) {
+            match host!().look_up_and_start(&entry.id, text, dir) {
                 Ok(message) => osd.show(message),
                 // On the screen too, as a launch from the Games page has
                 // it: started without a console, the player would see
@@ -868,6 +922,40 @@ fn main() -> Result<ExitCode, String> {
             }
         };
     }
+    // In the pause after rewinding, a step back or forward a state (Left
+    // and Right, the d-pad, the left stick), which the debug server's
+    // journal and the achievements take as rewinding's end does. A step
+    // that finds no state that way leaves the machine as it is, and the
+    // message says so (`rewind_hold`).
+    macro_rules! rewind_step {
+        ($way:expr) => {{
+            let way = $way;
+            // Hardcore mode can start while the pause is open, once the
+            // achievements' site has answered: no more steps then.
+            if achievements.hardcore_active() {
+                osd.show("Hardcore mode: no rewind while RetroAchievements plays");
+            } else {
+                let step = match way {
+                    rust_dos::rewind_hold::Way::Back => rewinder.step_back(),
+                    rust_dos::rewind_hold::Way::Forward => rewinder.step_forward(),
+                };
+                match step {
+                    Some((at, state)) => match savestate::machine::load(&mut cpu, &state) {
+                        Ok(()) => {
+                            if let Some(mode) = &mut det {
+                                mode.resync(&cpu);
+                            }
+                            rewinding.stepped_once(way, Some(at));
+                            dbg.state_loaded_elsewhere(&cpu, "rewind");
+                            achievements.reset();
+                        }
+                        Err(e) => osd.show(format!("Rewind: {}", e)),
+                    },
+                    None => rewinding.stepped_once(way, None),
+                }
+            }
+        }};
+    }
     for note in stage_notes.iter().filter(|n| n.contains("No headset") || n.contains("can't")) {
         osd.show(note.trim_start_matches("[VR] ").to_string());
     }
@@ -883,11 +971,6 @@ fn main() -> Result<ExitCode, String> {
     let mut seen_power = (cpu.bus.power_ons, cpu.bus.vga.resyncs);
     cpu.bus.monitor_noise.enabled = settings.monitor_effects.sound();
     power_on(&mut power, &mut cpu.bus, settings.monitor_effects);
-    // Whether OpenGL draws a ToadForce in a deterministic run too, for
-    // comparing the two renderers' frames at equal emulated times ("The
-    // ToadForce card" in `docs/llm-debugging.md`).
-    let toadforce_gl_deterministic =
-        std::env::var_os("RUST_DOS_TOADFORCE_GL_DETERMINISTIC").is_some();
 
     // Main Loop
     'running: loop {
@@ -899,8 +982,10 @@ fn main() -> Result<ExitCode, String> {
                 None => WINDOW_TITLE.to_string(),
             });
         }
+        // The badge fades by the host's clock, and a 3dfx card draws in
+        // software under it: a deterministic run goes without it.
         if let Some(notice) = saved.known_good.take() {
-            osd.set_badge(notice);
+            osd.set_badge(notice.filter(|_| det.is_none()));
         }
         // What the VR headset's thread has to say.
         for note in display.poll_headset() {
@@ -908,8 +993,36 @@ fn main() -> Result<ExitCode, String> {
             osd.show(note);
         }
         // And the machine.
-        for (title, detail) in std::mem::take(&mut cpu.bus.notices) {
+        for (title, detail) in rust_dos::sound::take_notices(&mut cpu, &settings.sound) {
             osd.notify(title, detail, true);
+        }
+        // While a program's message box says it lacks memory, and for a
+        // while when it uses more than there is. The settings window,
+        // which the hint sends the player to, hides it: in a picture 640
+        // pixels wide the hint would cover the window's title and tabs.
+        let hint_text = |hint: rust_dos::win32::memory_hint::Hint| {
+            let open = hotkeys
+                .key_text(Action::SettingsWindow)
+                .unwrap_or_else(|| "DOSCONFIG at the DOS prompt".to_string());
+            let how = format!("Settings: {open}. Save with F2, then restart Rust-DOS");
+            format!("{}\n{}\n{how}", hint.problem(), hint.answer())
+        };
+        let lacks = rust_dos::win32::memory_hint::shown(&cpu).filter(|_| !ui.is_open());
+        // Or while its error box is open after it couldn't write a file.
+        let file = rust_dos::file_trouble::shown(&cpu).filter(|_| !ui.is_open());
+        let file = file.map(str::to_string);
+        osd.set_hint(lacks.map(hint_text).or(file));
+        osd.hold_remark(ui.is_open());
+        if let Some(hint) = rust_dos::win32::memory_hint::take_paging(&mut cpu) {
+            osd.remark(hint_text(hint));
+            paging_hint = Some(hint);
+        }
+        // Another game may have more memory than the hint says.
+        if paging_hint
+            .take_if(|hint| !rust_dos::win32::memory_hint::paging_holds(&cpu, hint))
+            .is_some()
+        {
+            osd.clear_remark();
         }
         profile::set_host(Zone::Events);
         let frame_start = std::time::Instant::now();
@@ -959,6 +1072,9 @@ fn main() -> Result<ExitCode, String> {
             // The right button held still for the settings window; its
             // release is swallowed once the window opened.
             match &event {
+                Event::KeyDown { repeat: false, .. } | Event::GamepadButtonDown { .. } => {
+                    osd.key_pressed();
+                }
                 Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. }
                     if settings.mouse_menu_hold && !ui.is_open() && !paused && !steering!() =>
                 {
@@ -991,6 +1107,15 @@ fn main() -> Result<ExitCode, String> {
                     help_click = Some(mouse_btn);
                 }
                 Event::MouseButtonUp { mouse_btn, .. } if help_click == Some(mouse_btn) => help_click = None,
+                // Esc or a click starts the game without the almanac's
+                // answer.
+                Event::MouseButtonDown { mouse_btn, .. }
+                    if !ui.is_open() && rust_dos::almanac::skip(&mut cpu) =>
+                {
+                    help_click = Some(mouse_btn);
+                }
+                Event::KeyDown { keycode: Some(Keycode::Escape), .. }
+                    if !ui.is_open() && rust_dos::almanac::skip(&mut cpu) => {}
                 // Ctrl+Shift and the mouse fly the 3D scene's camera: look
                 // around, drag (left button) to slide, right button or the
                 // wheel to move ahead and back; Home goes back to the start.
@@ -1284,18 +1409,9 @@ fn main() -> Result<ExitCode, String> {
                         }
                         continue;
                     }
-                    // Put the next disk in the drives mounted from lists of
-                    // images, as Ctrl+F4 does in DOSBox.
                     if action == Some(Action::SwapDisk) {
                         if !repeat {
-                            let messages = cpu.bus.swap_images();
-                            for message in &messages {
-                                eprintln!("[DISK] {}", message);
-                                cpu.bus.log_string(&format!("[DISK] {}", message));
-                            }
-                            if ui.is_open() && !messages.is_empty() {
-                                ui.drives_changed(&host!(), &messages.join("; "));
-                            }
+                            next_disc!();
                         }
                         continue;
                     }
@@ -1368,9 +1484,6 @@ fn main() -> Result<ExitCode, String> {
                                 let press = rewinding.press(now, std::time::Instant::now());
                                 if press == rust_dos::rewind_hold::Press::Started {
                                     rewinder.push(now, savestate::machine::save_into(&cpu, rewinder.buffer()));
-                                    osd.show_lasting("Rewind");
-                                } else {
-                                    osd.show_lasting(format!("Rewind -{:.1} s", rewinding.back_secs()));
                                 }
                             } else {
                                 osd.show("Rewind is off: the settings window's Emulator page turns it on");
@@ -1510,13 +1623,18 @@ fn main() -> Result<ExitCode, String> {
                         continue;
                     }
                     if ui.is_open() {
-                        if let Some(key) = ui_key(keycode, keymod) {
+                        // The Enter that started a game can still be held
+                        // as the almanac's settings are asked about, and
+                        // is no answer.
+                        let held = repeat && ui.asks_almanac_settings();
+                        if let Some(key) = ui_key(keycode, keymod).filter(|_| !held) {
                             ui.key(key, &mut host!());
                         }
                         continue;
                     }
-                    // The paused machine takes no keys.
-                    if paused {
+                    // The paused machine takes no keys, nor does one whose
+                    // game is being looked up in the almanac.
+                    if paused || cpu.almanac.looking_up {
                         continue;
                     }
                     // The host's key repeat is for nobody: the machine's
@@ -1524,6 +1642,17 @@ fn main() -> Result<ExitCode, String> {
                     // typematic rate.
                     let Some(scancode) = scancode else { continue };
                     if repeat {
+                        continue;
+                    }
+                    // In the pause after rewinding, Left steps back a
+                    // state and Right forward one, and neither reaches
+                    // the machine nor ends the pause.
+                    if rewinding.can_step() && matches!(scancode, Scancode::Left | Scancode::Right) {
+                        rewind_step!(if scancode == Scancode::Left {
+                            rust_dos::rewind_hold::Way::Back
+                        } else {
+                            rust_dos::rewind_hold::Way::Forward
+                        });
                         continue;
                     }
                     // A key pressed stops a paste.
@@ -2014,6 +2143,9 @@ fn main() -> Result<ExitCode, String> {
         if dbg.take_hotkey() {
             toggle_ui!();
         }
+        if dbg.take_next_disc() {
+            next_disc!();
+        }
         if dbg.take_sound_viz_key() {
             let message = ui.sound_viz_key(&mut cpu.bus);
             osd.show(message);
@@ -2290,21 +2422,29 @@ fn main() -> Result<ExitCode, String> {
         // The button that closed the list of the hotkeys is kept from the
         // machine, and from ending the pause after rewinding, until the
         // pads' buttons are all up.
+        // In the pause, Left and Right on the d-pad or the left stick step
+        // back and forward a state instead (`rewind_hold`).
         let pad_kept = pad_nav.keeps_pad(ui.is_open()) || osk.keeps_pad() || help_pad_wait;
+        let (step_back, step_forward) = rust_dos::rewind_hold::pad_step_inputs();
         let pad_buttons = controllers
             .iter()
-            .map(|pad| pad_snapshot(pad).buttons)
-            .chain(dbg.remote_pad().map(|pad| pad.buttons))
-            .chain(vr_pad.map(|pad| pad.buttons))
-            .fold(0, |all, buttons| all | buttons);
+            .map(pad_snapshot)
+            .chain(dbg.remote_pad())
+            .chain(vr_pad)
+            .fold(0, |all, pad| all | pad.buttons | pad.inputs() & (step_back | step_forward));
         let holds = if settings.pad_menu_hold || settings.pad_keyboard_hold {
             rust_dos::padmap::input_bit("select").unwrap_or(0)
         } else {
             0
         };
         let pad_pressed = rewinding.pad_pressed(pad_buttons, holds);
-        if (pad_pressed && !ui.is_open() && !paused && !pad_kept) || cpu.bus.reset_requested {
+        let pad_free = !ui.is_open() && !paused && !pad_kept;
+        if (pad_pressed == rust_dos::rewind_hold::PadPress::Resume && pad_free) || cpu.bus.reset_requested {
             resume_rewind!();
+        } else if let rust_dos::rewind_hold::PadPress::Step(way) = pad_pressed
+            && pad_free
+        {
+            rewind_step!(way);
         }
         // Run the emulated machine up to the wall clock. Emulated time is
         // counted in instructions (see timer.rs), so timer interrupts land on
@@ -2315,7 +2455,16 @@ fn main() -> Result<ExitCode, String> {
         let ui_pauses = ui.pauses_machine() && cpu.bus.net.status().joined().is_none();
         // The machine waits for a slot's save or load, as it was when its
         // key was pressed.
-        let waiting = dbg.paused || ui_pauses || paused || rewinding.holding() || rewinding.paused() || slot_job.is_some();
+        // The machine stands still while the almanac is asked about a game
+        // to launch, so that the prompt starts nothing else meanwhile.
+        let game_waits = look_up.is_some() || cpu.almanac.looking_up;
+        let waiting = dbg.paused
+            || ui_pauses
+            || paused
+            || game_waits
+            || rewinding.holding()
+            || rewinding.paused()
+            || slot_job.is_some();
         // The Mixer page plays the sources' last seconds again while the
         // window pauses the program, from their start each time it does.
         cpu.bus.mixer.set_play_preview(ui_pauses && ui.previews_mixer());
@@ -2435,6 +2584,11 @@ fn main() -> Result<ExitCode, String> {
         vfx1_host.track(&mut cpu.bus, vfx1_worn, &settings.vfx1, waiting || det.is_some());
         cpu.bus.set_fps_cap(settings.fps_cap);
         cpu.bus.set_voodoo_texture_sampling(settings.voodoo.texture_sampling);
+        // The box about a game's 3dfx file (`glide_box`) needs somebody to
+        // answer it, and stops the program: not in a run that has to
+        // repeat.
+        let repeats = det.is_some() || dbg.records_input();
+        cpu.bus.glide.tell = if headless || repeats { Tell::Log } else { Tell::Box };
         cpu.bus.set_powervr_filter(settings.powervr_filter);
         cpu.bus.set_toadforce_gamma(settings.toadforce_gamma);
         // With a variable refresh rate, each frame runs to a vertical
@@ -2474,6 +2628,16 @@ fn main() -> Result<ExitCode, String> {
         // only consulted when something actually needs it.
         let dbg_hot = dbg.begin_batch(&cpu);
         cpu.bus.host_frames.lap(Phase::Other);
+        // At `cycles=auto`, a batch that takes the host long hands over its
+        // sound in between, and slows down if the device would run dry.
+        let watched = sound_helper.is_some() && !waiting && pacer.guards_sound(&cpu);
+        if let Some(helper) = &sound_helper {
+            helper.watch(watched);
+        }
+        if !waiting {
+            pacer.watch_sound(&mut cpu.bus, watched, batch_start);
+        }
+        let batch_end = if watched { cpu.bus.clock.batch_end() } else { batch_end };
         if let Some(mode) = &mut det {
             // A millisecond of emulated time at a time, with the input, the
             // frozen values and the profile's keys at its ticks.
@@ -2526,6 +2690,7 @@ fn main() -> Result<ExitCode, String> {
         } else {
             exec::run_batch(&mut cpu, &mut dbg, dbg_hot);
         }
+        let looked = pacer.unwatch_sound(&mut cpu.bus, std::time::Instant::now());
         cpu.bus.host_frames.lap(Phase::Cpu);
         profile::set_host(Zone::Debug);
         dbg.end_batch(&cpu);
@@ -2623,7 +2788,10 @@ fn main() -> Result<ExitCode, String> {
             next_capture = (now_ns + rewind_interval_ns, std::time::Instant::now());
         }
         let now = std::time::Instant::now();
-        if rewinding.due(now) {
+        // A step waits for the thread to have made the delta of the last
+        // one, so a large machine's hold slows down instead of stalling
+        // frames.
+        if rewinding.due(now) && rewinder.idle() {
             match rewinder.step_back() {
                 Some((at, state)) => match savestate::machine::load(&mut cpu, &state) {
                     Ok(()) => {
@@ -2631,30 +2799,30 @@ fn main() -> Result<ExitCode, String> {
                             mode.resync(&cpu);
                         }
                         rewinding.stepped(now, Some(at));
-                        osd.show_lasting(format!("Rewind -{:.1} s", rewinding.back_secs()))
                     }
                     Err(e) => {
                         rewinding.stepped(now, None);
-                        osd.show_lasting(format!("Rewind: {}", e))
+                        osd.show(format!("Rewind: {}", e))
                     }
                 },
-                None => {
-                    rewinding.stepped(now, None);
-                    osd.show_lasting(format!("Rewind -{:.1} s: as far back as it goes", rewinding.back_secs()))
-                }
+                None => rewinding.stepped(now, None),
             }
         }
-        // The pause after rewinding says so, unless Alt+Pause's pause
-        // says it is paused (its end shows this again).
-        if !paused && let Some(message) = rewinding.pause_message() {
-            osd.show_lasting(message);
+        // Rewinding and the pause after it say how far back the state
+        // shown is, the pause with the keys that step and resume, unless
+        // Alt+Pause's pause says it is paused (its end shows this again).
+        if !paused && (rewinding.holding() || rewinding.paused()) {
+            let key = hotkeys.key_text(Action::Rewind);
+            if let Some(message) = rewinding.message(key.as_deref()) {
+                osd.show_lasting(message);
+            }
         }
 
         if let Some(stall) = rust_dos::timer::test_stall(cpu.bus.clock.now_ns()) {
             eprintln!("[stall] test stall of {} ms", stall.as_millis());
             std::thread::sleep(stall);
         }
-        let exec_time = batch_start.elapsed();
+        let exec_time = batch_start.elapsed().saturating_sub(looked);
         let stalled = cpu.bus.clock.stalled - batch_stalled;
         let idle = cpu.bus.clock.idle - batch_idle;
         let executed = cpu.bus.clock.icount - batch_icount - idle - stalled;
@@ -2706,6 +2874,10 @@ fn main() -> Result<ExitCode, String> {
             cpu.bus.installed.added.clear();
         }
         match rust_dos::win32::installed::take_request(&mut cpu, setup_list, ui.is_open()) {
+            // The installer of a game whose program isn't known yet: once
+            // the game has ended, below, the window asks for the program.
+            Some(Request::Show(added) | Request::Remember(added))
+                if !added.is_empty() && host!().installed_game() => {}
             Some(Request::Show(added)) => {
                 toggle_ui!();
                 ui.show_installed(&mut host!(), &added);
@@ -2753,11 +2925,21 @@ fn main() -> Result<ExitCode, String> {
                 }
             }
         }
-        // A program from the prompt waiting for the almanac's settings, and
-        // one that played with them and has ended.
-        let window_open = ui.is_open();
-        if let Some(notice) = almanac_auto.step(&mut host!(), window_open) {
+        // A program or a game waiting for the almanac's settings, and a
+        // program that played with them and has ended.
+        let (window_open, asks) = (ui.is_open(), ui.asks_almanac_settings());
+        if let Some(notice) = lookups.step(&mut host!(), window_open, asks) {
             osd.show(notice);
+        }
+        if let Some(question) = lookups.question() {
+            if ui.is_open() {
+                toggle_ui!();
+            }
+            toggle_ui!();
+            ui.show_almanac_question(question);
+        } else if ui.asks_almanac_settings() && !lookups.has_question() {
+            // What waited is gone.
+            toggle_ui!();
         }
         // A launched game that has ended: the settings and drives before it
         // come back.
@@ -2772,8 +2954,64 @@ fn main() -> Result<ExitCode, String> {
             if ended.choose_after {
                 choose = Some(ended.id.clone());
             }
+            let id = ended.id.clone();
             host!().end_game(ended);
             osd.show(format!("{} has ended: your settings are back", name));
+            // Its installer has ended: which program starts the game? Not
+            // in a run without the setup list (above).
+            let listed = setup_list
+                && det.is_none()
+                && !headless
+                && args.debug_server.is_none();
+            if listed && host!().unfinished_install(&id).is_some_and(|i| !i.is_empty()) {
+                toggle_ui!();
+                ui.show_unfinished(&id, &mut host!());
+            }
+        }
+        // A program waits for the player to choose its Glide overlay.
+        if let Some(question) = &cpu.bus.glide.question
+            && !ui.asks_glide_file()
+        {
+            let mut question = question.clone();
+            // Downloaded since, with the box closed.
+            question.there |= question.wanted.find().is_some();
+            // A window that is open, with the machine running behind it,
+            // may have a list or an editor over the box.
+            if ui.is_open() {
+                toggle_ui!();
+            }
+            toggle_ui!();
+            ui.show_glide_question(&question);
+        } else if cpu.bus.glide.question.is_none() && ui.asks_glide_file() {
+            // The program that waited is gone.
+            toggle_ui!();
+        }
+        let ended = [cpu.bus.glide.hint.take(), cpu.bus.file_trouble.ended.take()];
+        for hint in ended.into_iter().flatten() {
+            osd.show_until_key(hint);
+        }
+        // A game whose drives are outside its folder: the window asks. With
+        // --hidden nobody could answer: it starts without them, and the run
+        // ends with an error if its C: or the disk it boots is among
+        // them.
+        if let Some(id) = outside.take() {
+            let asked = host!().outside_drives(&id);
+            if let Some(asked) = asked.as_ref().filter(|_| args.hidden) {
+                startup::tell_left_out(asked);
+                let started = match asked.needed() {
+                    Some(needed) => Err(format!("{} can't start without {needed}", asked.name)),
+                    None => host!().launch_game(&id),
+                };
+                if let Err(e) = started {
+                    cpu.bus.log_string(&format!("[CONFIG] {e}"));
+                    return Ok(startup::start_failed(&args, &e));
+                }
+            } else if let Some(asked) = asked {
+                if !ui.is_open() {
+                    toggle_ui!();
+                }
+                ui.show_outside_drives(asked, true);
+            }
         }
         // A game launched with ways to start it: the window offers them.
         if let Some(id) = choose.take() {
@@ -2787,10 +3025,19 @@ fn main() -> Result<ExitCode, String> {
         if let Some(notice) = ui.take_notice() {
             osd.show(notice);
         }
+        for message in host!().discs_went_in() {
+            osd.show_next(message);
+        }
         // What happened on the LAN.
         for notice in cpu.bus.net.take_notices() {
             cpu.bus.log_string(&format!("[LAN] {}", notice));
             osd.show(notice);
+        }
+        for (refused, shown) in cpu.bus.net.take_refused() {
+            cpu.bus.log_string(&format!("[NET] {}", refused));
+            if shown {
+                osd.remark(refused);
+            }
         }
         // RetroAchievements: the site's answers, what to tell the player,
         // the leaderboards being attempted, and a token to keep.
@@ -2843,9 +3090,10 @@ fn main() -> Result<ExitCode, String> {
         // a game goes one at a time while the DOS prompt waits with no
         // batch file running, as a program dropped onto the window needs,
         // and the window is closed: the program, game or launch choice one
-        // starts is waited for before the next. A system booted from a
-        // disk has no such prompt until the machine restarts: there each
-        // goes as a drop onto the window goes then.
+        // starts is waited for before the next, and so is a game that the
+        // almanac is being asked about. A system booted from a disk has no
+        // such prompt until the machine restarts: there each goes as a drop
+        // onto the window goes then.
         if !startup::startup_media_waits(&cpu) {
             for path in std::mem::take(&mut dropped_at_start.media) {
                 drop_path!(&path);
@@ -2853,6 +3101,8 @@ fn main() -> Result<ExitCode, String> {
         }
         if !dropped_at_start.starters.is_empty()
             && !ui.is_open()
+            && look_up.is_none()
+            && !cpu.almanac.looking_up
             && (cpu.bus.boot.is_some()
                 || (cpu.shell_idle() && !cpu.batch.is_active() && cpu.shell_wait.is_none()))
         {
@@ -2923,18 +3173,16 @@ fn main() -> Result<ExitCode, String> {
         // vertical retraces that passed, whether or not it polled port 3DAh.
         // The 3dfx card's picture from its memory, unless the OpenGL
         // renderer draws it and nothing looks at it: screenshots,
-        // recordings, overlays that mix with it, and the debugger in
-        // deterministic mode. Otherwise the debugger sees what OpenGL
-        // drew, read back (`voodoo_picture` below).
-        let voodoo_picture = !voodoo_gl_shown
-            || screenshot
+        // recordings and overlays that mix with it. The debugger sees
+        // what OpenGL drew, read back (`voodoo_picture` below).
+        let voodoo_mixed = screenshot
             || recorder.is_active()
             || video_recording.is_some()
             || ui.is_open()
             || ui.overlay_shown()
             || osd.badge_shown()
-            || (dbg.wants_frame() && det.is_some())
             || settings.monochrome.phosphor().is_some();
+        let voodoo_picture = !voodoo_gl_shown || voodoo_mixed;
         if let Some(v) = &mut cpu.bus.voodoo {
             v.set_software_picture(voodoo_picture);
         }
@@ -2943,38 +3191,50 @@ fn main() -> Result<ExitCode, String> {
         } else {
             Zone::FrameCompose
         });
-        // A deterministic run draws a ToadForce in software, so that its
-        // pictures don't depend on the host's GPU.
-        let toadforce_software = det.is_some() && !toadforce_gl_deterministic;
-        display.run_toadforce(&mut cpu.bus, settings.toadforce_renderer(), toadforce_software);
+        display.run_toadforce(
+            &mut cpu.bus,
+            settings.toadforce_renderer(),
+            settings.toadforce_scale,
+        );
+        // What the GPU was given of the program's drawing since the last
+        // frame comes with the time that the machine ran, not with the
+        // picture.
+        let mut cards_drew = cpu.bus.host_frames.lap(Phase::Video);
         // A ToadForce's picture from the OpenGL renderer's own copy of
         // the surface shown, with nothing read back, unless something
         // looks at the frame in memory: screenshots, recordings,
-        // overlays that mix with it, the debugger and a deterministic
-        // run.
+        // overlays that mix with it and the debugger.
         let toadforce_memory = screenshot
             || recorder.is_active()
             || video_recording.is_some()
             || ui.is_open()
             || ui.overlay_shown()
             || osd.badge_shown()
-            || dbg.wants_frame()
-            || det.is_some()
+            || dbg.wants_plain_frame()
             || settings.monochrome.phosphor().is_some();
         let toadforce_gl = display.show_toadforce(&mut cpu.bus, !toadforce_memory);
         cpu.bus.sync_display();
-        let voodoo_gl = display.run_voodoo(
-            &mut cpu.bus,
-            settings.voodoo_renderer(),
-            &settings.voodoo,
-            det.is_some(),
-        );
+        cpu.bus.host_frames.lap(Phase::Video);
+        let voodoo_gl =
+            display.run_voodoo(&mut cpu.bus, settings.voodoo_renderer(), &settings.voodoo);
+        cards_drew += cpu.bus.host_frames.lap(Phase::Video);
         if !voodoo_gl
             && !voodoo_picture
             && let Some(v) = &mut cpu.bus.voodoo
         {
             v.set_software_picture(true);
             cpu.bus.sync_display();
+        }
+        // While the picture in memory is wanted, a Banshee draws its 3D
+        // in software. Left to the next frame, how long it goes on after
+        // OpenGL shows the card would follow the host's frames, which a
+        // paused machine has any number of at one emulated time.
+        if det.is_some()
+            && voodoo_gl
+            && !voodoo_mixed
+            && let Some(v) = &mut cpu.bus.voodoo
+        {
+            v.set_software_picture(false);
         }
         voodoo_gl_shown = voodoo_gl;
         let (width, height) = video::frame_size(&cpu.bus);
@@ -3017,6 +3277,17 @@ fn main() -> Result<ExitCode, String> {
         let worn = vfx1_worn.is_some();
         if let Some(eyes) = vfx1_host.eyes(&cpu.bus, &cached_frame, &settings.vfx1, worn) {
             display.show_vfx1_eyes(&eyes.left, &eyes.right, settings.vfx1.view_size as f32);
+        }
+
+        // In deterministic mode the debug server's pictures leave out the
+        // messages, which come and go with the host's time. The 3dfx
+        // card's picture is read back from OpenGL with whatever is drawn
+        // over it (`voodoo_picture` below), and stays the one composed
+        // last while the card holds it for a swap (`Scanout::held`), so
+        // with a debug server no frame of it is shown with them.
+        let messages = !(det.is_some() && voodoo_gl && args.debug_server.is_some());
+        if !messages {
+            osd.pass();
         }
 
         // The picture shown already, where nothing in it changed: neither
@@ -3091,11 +3362,12 @@ fn main() -> Result<ExitCode, String> {
                 || power_look.is_some()
                 || wheel_view.is_some()
                 || osk.is_open()
-                || !osd.is_empty()
-                || hotkey_help.is_some()
-                || recorder.is_active()
-                || sound_recording.is_some()
-                || video_recording.is_some()
+                || (messages
+                    && (!osd.is_empty()
+                        || hotkey_help.is_some()
+                        || recorder.is_active()
+                        || sound_recording.is_some()
+                        || video_recording.is_some()))
             {
                 0..height as usize
             } else {
@@ -3231,7 +3503,18 @@ fn main() -> Result<ExitCode, String> {
                 () => {
                     let paged = ui.with_layer(&screen, (1.0, 1.0));
                     let frame = paged.as_ref().unwrap_or(&screen);
-                    if dbg.wants_shader_frame() {
+                    if toadforce_gl && dbg.wants_shader_frame() {
+                        // As the window shows it, from the renderer's
+                        // copy. A stream opened since `toadforce_memory`
+                        // asked gets the frame without the picture once.
+                        let shaded = display.shaded(frame, &cached_frame, true);
+                        dbg.capture_frame_with_shader(frame, shaded.as_ref());
+                    } else if toadforce_gl {
+                        // Nothing wanted the frame when `toadforce_memory`
+                        // asked, so `screen` hasn't the card's picture: a
+                        // stream opened since gets the next frame.
+                        dbg.count_frame();
+                    } else if dbg.wants_shader_frame() {
                         let shaded = display.shaded(frame, &cached_frame, true);
                         dbg.capture_frame_with_shader(frame, shaded.as_ref());
                     } else {
@@ -3239,22 +3522,19 @@ fn main() -> Result<ExitCode, String> {
                     }
                 };
             }
-            // In deterministic mode the debug server's pictures leave out
-            // the messages, which come and go with the host's time.
-            if det.is_some() {
+            // A deterministic run's, without the messages (`messages`).
+            if det.is_some() && !voodoo_gl {
                 debug_frame!();
             }
             // The list of the hotkeys, under the messages.
-            if hotkey_help.is_some() && !ui.is_open() {
+            if messages && hotkey_help.is_some() && !ui.is_open() {
                 composition.include_overlay(0..height as usize);
                 composed_rows = 0..height as usize;
                 ui.draw_hotkey_help(&mut screen, settings.rewind);
             }
-            if !osd.is_empty() {
+            if messages && !osd.is_empty() {
                 composition.include_overlay(0..height as usize);
                 composed_rows = 0..height as usize;
-            }
-            if !osd.is_empty() {
                 rust_dos::config_ui::zoomed(&mut screen, ui.zoom(), |screen| osd.draw(screen));
             }
             // While OpenGL shows the 3dfx card's picture, the debugger's
@@ -3264,7 +3544,9 @@ fn main() -> Result<ExitCode, String> {
             }
 
             // Draw Recording Indicator
-            if recorder.is_active() || sound_recording.is_some() || video_recording.is_some() {
+            if messages
+                && (recorder.is_active() || sound_recording.is_some() || video_recording.is_some())
+            {
                 draw_recording_indicator(&mut screen, frame_w);
             }
         }
@@ -3288,16 +3570,29 @@ fn main() -> Result<ExitCode, String> {
                 (settings.upscaler != video::shader::Upscaler::None).then_some(&cached_frame),
             )?;
             last_screen_key = Some(screen_key);
-            if det.is_none() && voodoo_gl {
+            if voodoo_gl {
                 // The frame counts for the debugger's fps whether or not
                 // anything wants its picture.
                 if !dbg.wants_frame() {
                     dbg.count_frame();
                 } else {
-                    match display.voodoo_picture() {
-                        Some(picture) => dbg.capture_frame(&picture),
-                        None => dbg.capture_frame(&screen),
-                    }
+                    // A manual's page covers the card's picture, which
+                    // the window doesn't show then.
+                    let card = display.voodoo_picture();
+                    let paged = match card {
+                        Some(_) => None,
+                        None => ui.with_layer(&screen, (1.0, 1.0)),
+                    };
+                    let (frame, base) = match (&card, &paged) {
+                        (Some(card), _) => (card, card),
+                        (None, Some(paged)) => (paged, &cached_frame),
+                        (None, None) => (&screen, &cached_frame),
+                    };
+                    let shaded = dbg
+                        .wants_shader_frame()
+                        .then(|| display.shaded(frame, base, true))
+                        .flatten();
+                    dbg.capture_frame_with_shader(frame, shaded.as_ref());
                 }
             }
         }
@@ -3305,6 +3600,11 @@ fn main() -> Result<ExitCode, String> {
         cpu.bus.host_frames.lap(Phase::Present);
         profile::set_host(Zone::Frontend);
         let overhead = frame_start.elapsed().saturating_sub(exec_time + waited);
+        pacer.frame_took(
+            &cpu.bus.clock,
+            exec_time + cards_drew,
+            overhead.saturating_sub(cards_drew),
+        );
         if let Some(cycles) = pacer.end_cpu_frame(&mut cpu, executed, exec_time, overhead) {
             cpu.bus.set_cycles_per_ms(cycles);
         }
@@ -3330,6 +3630,8 @@ fn main() -> Result<ExitCode, String> {
         pacer.wait_for_next_frame(waiting, |frame| dbg.wait_for_request(frame));
         cpu.bus.host_frames.lap(Phase::Wait);
     }
+    // A game that still plays ends with the window.
+    lookups.game_left(&mut host!());
     shut_down(
         &args,
         &mut dbg,
@@ -3359,9 +3661,9 @@ fn rewind_interval(settings: &Settings) -> u64 {
 }
 
 /// What rewind says when one state of `len` bytes takes more than
-/// `rewind_memory` MB, leaving no room for a state before it. The
-/// message is one line, cut at 78 characters in a picture 640 pixels
-/// wide (osd.rs): this one takes 67 at most.
+/// `rewind_memory` MB, leaving no room for a state before it. A message
+/// has room for 78 characters in a line of a picture 640 pixels wide
+/// (osd.rs), and this one takes 67 at most.
 fn rewind_too_big_message(len: usize, rewind_memory: usize) -> String {
     format!(
         "Rewind keeps no states: one takes {} MB, Rewind memory is {} MB",
